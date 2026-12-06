@@ -1,0 +1,5 @@
+{
+  "dependencies": {
+    "react-native-zeroconf": "^0.17.7"
+  }
+}

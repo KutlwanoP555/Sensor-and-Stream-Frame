@@ -28,8 +28,8 @@ const uint8_t GPIO33 = 33;
 const uint8_t GPIO34 = 34;
 const uint8_t GPIO35 = 35;
 
-const char* SSID = "HUAWEI nova Y90 KB";
-const char* PASS = "karabo M";
+const char* SSID = "KVX15";
+const char* PASS = "Kutlwano";
 const uint16_t TCP_PORT = 8080;
 WiFiServer tcpServer(TCP_PORT);
 WiFiClient activeClient;
@@ -57,13 +57,13 @@ void connectToWiFi() {
 
 void mDNSSet(){
   if (!MDNS.begin("TestRig_ssfs")){ // each device will have its own name based on its location
-    Serial.println("Error starting mDNS")
-    return
+    Serial.println("Error starting mDNS");
+    return;
   }
 
   else{
-    MDNS.setInstanceName("TestRig_ssfs")
-    MDNS.addService("ssfs","tcp",80)
+    MDNS.setInstanceName("TestRig_ssfs");
+    MDNS.addService("ssfs","tcp",8080);
   }
 
 }
@@ -71,6 +71,7 @@ void mDNSSet(){
 void setup() {
   // put your setup code here, to run once:
   pinMode(GPIO2,OUTPUT);
+  digitalWrite(GPIO2, LOW);
   Serial.begin(115200);
   delay(1000);
 
@@ -90,21 +91,27 @@ void loop() {
 
   if (!activeClient || !activeClient.connected()) {
     WiFiClient incoming = tcpServer.accept();
-    digitalWrite(GPIO2,HIGH);
-    delay(500);
+    
     if (incoming) {
       activeClient = incoming;
       activeClient.setNoDelay(true);
       Serial.print("[+] Client connected: ");
       Serial.println(activeClient.remoteIP());
     }
-    digitalWrite(GPIO2,LOW);
+    
+  }
+
+  if (WiFi.status() == WL_CONNECTED && (!activeClient || !activeClient.connected())) {
+    digitalWrite(GPIO2, HIGH);
+    delay(500);
+    digitalWrite(GPIO2, LOW);
+    delay(500);
   }
 
   if (activeClient && activeClient.connected()) {
+    digitalWrite(GPIO2, HIGH);
     unsigned long nowMs = millis();
     unsigned long intervalMs = 1000UL / (sampleRateHz > 0 ? sampleRateHz : 2);
-    digitalWrite(GPIO2, HIGH);
     if (nowMs - lastTelemetryMs >= intervalMs) {
       lastTelemetryMs = nowMs;
       float tSec = nowMs / 1000.0f;
