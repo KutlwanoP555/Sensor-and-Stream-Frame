@@ -12,8 +12,6 @@ import {
 import Tcpsocket from 'react-native-tcp-socket';
 import Server from 'react-native-tcp-socket/lib/types/Server';
 import Zeroconf from 'react-native-zeroconf';
-
-
 const zeroconf = new Zeroconf();
 
 export function discoverESP32s( onDeviceFound: (device: { name: string; ip: string; port: number }) => void) 
@@ -90,6 +88,7 @@ export default function App() {
   const [vibration, setVibration] = useState(0);
   const clientRef = useRef<Tcpsocket.Socket | null>(null);
   const receiveBufferRef = useRef('');
+  const [streamMode, setStreamMode] = useState<'live'|'memory'>('live')
   
   // Clean up open socket when the screen unmounts or reloads
 useEffect(() => {
@@ -110,10 +109,28 @@ const handleSearchPress = () =>{
   zeroconf.stop();
   zeroconf.removeAllListeners();
 }
-  });
-
-  
+  }); 
 }
+
+const handleSwitchStream = () =>{
+  if(streamMode === 'live'){
+    sendCommand({ cmd: 'STREAM_MODE', mode: 'live' });
+    console.log('live logic');
+  }
+  if(streamMode === 'memory'){
+    sendCommand({ cmd: 'STREAM_MODE', mode: 'memory' });
+    console.log('memory logic');
+  }
+}
+
+const sendCommand = (payload: object) => {
+  if (isConnected && clientRef.current) {
+    clientRef.current.write(JSON.stringify(payload) + '\n');
+    console.log('made it in SendCommand');
+  } else {
+    return;
+  }
+};
 
 // TCPSocket connection logic 
 
@@ -211,7 +228,7 @@ const client = Tcpsocket.createConnection(
                     styles.pillSegment,
                     netMode === 'LAN' && styles.pillSegmentActive,
                   ]}
-                  onPress={() => setNetMode('LAN')}>
+                  onPress={() => {setNetMode('LAN');sendCommand({ cmd: 'SET_MODE', mode: 'LAN' });}}>
 
                   <Text
                     style={[styles.pillText, netMode === 'LAN' && styles.pillTextActive,]}
@@ -223,7 +240,7 @@ const client = Tcpsocket.createConnection(
                     styles.pillSegment,
                     netMode === 'WAN' && styles.pillSegmentActive,
                   ]}
-                  onPress={() => setNetMode('WAN')}>
+                  onPress={() => {setNetMode('WAN');sendCommand({ cmd: 'SET_MODE', mode: 'WAN' });}}>
 
 
                   <Text
@@ -231,8 +248,6 @@ const client = Tcpsocket.createConnection(
                       styles.pillText,
                       netMode === 'WAN' && styles.pillTextActive,
                     ]}> WAN </Text>
-                  
-                    
                   
                 </TouchableOpacity>
               </View>
@@ -285,6 +300,27 @@ const client = Tcpsocket.createConnection(
                 Vibration: {vibration} mm/s
               </Text>
             </View>
+          </View>
+
+          <View style={styles.pillContainer}>
+            <TouchableOpacity style={[styles.pillSegment, streamMode === 'live' && styles.pillSegmentActive,
+
+            ]}onPress={()=> {setStreamMode('live');handleSwitchStream;sendCommand({ cmd: 'STREAM_MODE', mode: 'live' });}}>
+              <Text
+                    style={[
+                      styles.pillText,
+                      streamMode === 'live' && styles.pillTextActive,
+               ]}> Live Stream </Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={[styles.pillSegment, streamMode === 'memory' && styles.pillSegmentActive,
+
+            ]}onPress={ ()=> {setStreamMode('memory');handleSwitchStream; sendCommand({ cmd: 'STREAM_MODE', mode: 'memory' });}}>
+              <Text
+                    style={[
+                      styles.pillText,
+                      streamMode === 'memory' && styles.pillTextActive,
+               ]}> Memory Stream </Text>
+            </TouchableOpacity>
           </View>
 
       </SafeAreaView>
