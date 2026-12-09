@@ -24,10 +24,10 @@ const uint8_t GPIO23 = 23;
 const uint8_t GPIO25 = 25;
 const uint8_t GPIO26 = 26;
 const uint8_t GPIO27 = 27;
-const uint8_t GPIO32 = 32;
+const uint8_t ADC_AUDIO = 32;
 const uint8_t GPIO33 = 33;
-const uint8_t GPIO34 = 34;
-const uint8_t GPIO35 = 35;
+const uint8_t ADC_LIGHT = 34;
+const uint8_t ADC_VIBRATION = 35;
 
 const char* SSID = "KVX15";
 const char* PASS = "Kutlwano";
@@ -41,6 +41,9 @@ String rxline = "";
 String netMode = "LAN";
 String streamMode ="live"; // memory or live
 
+
+constexpr int ADC_MAX = 4095;
+constexpr float V_REF = 3.3f;
 
 // put function declarations here:
 void mDNSSet();
@@ -70,6 +73,10 @@ void setup() {
   tcpServer.begin();
   tcpServer.setNoDelay(true);
   Serial.printf("[TCP] TCP server listening on port %u\n", TCP_PORT);
+
+  // ADC set up
+  analogReadResolution(12);
+  analogSetPinAttenuation(ADC_LIGHT, ADC_11db);
 }
 
 void loop() {
@@ -106,7 +113,7 @@ void loop() {
       lastTelemetryMs = nowMs;
       float tSec = nowMs / 1000.0f;
 
-      float lightLm = 410.0f + 45.0f * sinf(tSec * 0.4f);
+      float lightLm = analogReadMilliVolts(ADC_LIGHT);
       float audioDb = 50.0f + 14.0f * fabsf(sinf(tSec * 1.2f));
       float vibMms  = 0.18f + (((int)tSec % 6 == 0) ? 1.10f : 0.02f);
 
