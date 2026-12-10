@@ -4,6 +4,7 @@
 #include <math.h>
 #include <ESPmDNS.h>
 #include <ArduinoJson.h>
+#include <LittleFS.h>
 
 
 const uint8_t GPIO0 = 0; // --
@@ -35,6 +36,7 @@ const uint16_t TCP_PORT = 8080;
 WiFiServer tcpServer(TCP_PORT);
 WiFiClient activeClient;
 unsigned long lastTelemetryMs = 0;
+unsigned long lastHistoryMs = 0;
 int sampleRateHz = 2;
 
 String rxline = "";
@@ -45,6 +47,21 @@ String streamMode ="live"; // memory or live
 constexpr int ADC_MAX = 4095;
 constexpr float V_REF = 3.3f;
 
+//---------------------------------------------
+struct TelemetryRecord {
+  unsigned long ts;
+  float lightLm;
+  float audioDb;
+  float vibMms;
+};
+
+constexpr size_t RAM_BUFFER_SIZE = 120; // e.g., last 120 records in SRAM
+TelemetryRecord ramBuffer[RAM_BUFFER_SIZE];
+size_t ramWriteIdx = 0;
+size_t ramCount = 0;
+//------------------------------------------------
+
+
 // put function declarations here:
 void mDNSSet();
 void connectToWiFi();
@@ -52,6 +69,9 @@ void handleCommand(const String& payload);
 void listenToClient();
 void testReciepts();
 void resetModes();
+void recordTelemetryToRam(float lightLm, float audioDb, float vibMms);
+const TelemetryRecord& getRamRecordAt(size_t i);
+void sendRamHistoryToClient();
 
 void setup() {
   // put your setup code here, to run once:
@@ -77,24 +97,24 @@ void setup() {
   // ADC set up
   analogReadResolution(12);
   analogSetPinAttenuation(ADC_LIGHT, ADC_11db);
+  analogSetPinAttenuation(ADC_AUDIO, ADC_11db);
+  analogSetPinAttenuation(ADC_VIBRATION, ADC_11db);
+
 }
 
 void loop() {
-  // put your main code here, to run repeatedl
   if (WiFi.status() != WL_CONNECTED) {
     connectToWiFi();
   }
 
   if (!activeClient || !activeClient.connected()) {
     WiFiClient incoming = tcpServer.accept();
-    
     if (incoming) {
       activeClient = incoming;
       activeClient.setNoDelay(true);
       Serial.print("[+] Client connected: ");
       Serial.println(activeClient.remoteIP());
     }
-    
   }
 
   if (WiFi.status() == WL_CONNECTED && (!activeClient || !activeClient.connected())) {
@@ -102,40 +122,62 @@ void loop() {
     delay(500);
     digitalWrite(GPIO2, LOW);
     delay(500);
-    resetModes();// Reset all modes to default LAN and live
   }
 
   if (activeClient && activeClient.connected()) {
+    listenToClient();
+  }
+  testReciepts();
+
+  unsigned long nowMs = millis();
+
+  if (streamMode == "live") {
     digitalWrite(GPIO2, HIGH);
-    unsigned long nowMs = millis();
     unsigned long intervalMs = 1000UL / (sampleRateHz > 0 ? sampleRateHz : 2);
+
     if (nowMs - lastTelemetryMs >= intervalMs) {
       lastTelemetryMs = nowMs;
       float tSec = nowMs / 1000.0f;
-
       float lightLm = analogReadMilliVolts(ADC_LIGHT);
       float audioDb = 50.0f + 14.0f * fabsf(sinf(tSec * 1.2f));
-      float vibMms  = 0.18f + (((int)tSec % 6 == 0) ? 1.10f : 0.02f);
+      float vibMms = 0.18f + (((int)tSec % 6 == 0) ? 1.10f : 0.02f);
 
       char jsonLine[220];
       snprintf(
         jsonLine,
         sizeof(jsonLine),
-        "{\"node\":\"Node-01\",\"ts\":%lu,\"light_lm\":%.1f,\"audio\":%.1f,\"vibrate\":%.2f,\"room_state\":\"Occupied / Quiet Study\",\"net_mode\":\"LAN\"}",
+        "{\"node\":\"Node-01\",\"ts\":%lu,\"light_lm\":%.1f,\"audio\":%.1f,\"vibrate\":%.2f,\"room_state\":\"Occupied / Quiet Study\",\"net_mode\":\"%s\"}",
         nowMs / 1000UL,
         lightLm,
         audioDb,
-        vibMms
+        vibMms,
+        netMode.c_str()
       );
 
-      // println() appends '\n' so the client splits packets on newline boundaries
-      activeClient.println(jsonLine);
-      Serial.print("[>] Sent: ");
-      Serial.println(jsonLine);
-      
+      if (activeClient && activeClient.connected()) {
+        activeClient.println(jsonLine);
+        Serial.print("[>] Sent: ");
+        Serial.println(jsonLine);
+      }
     }
-    listenToClient();
-    testReciepts();
+  } else if (streamMode == "memory") {
+    digitalWrite(GPIO2, HIGH);
+    unsigned long intervalMs = 1000UL / (sampleRateHz > 0 ? sampleRateHz : 2);
+
+    if (nowMs - lastTelemetryMs >= intervalMs) {
+      lastTelemetryMs = nowMs;
+      float tSec = nowMs / 1000.0f;
+      float lightLm = analogReadMilliVolts(ADC_LIGHT);
+      float audioDb = 50.0f + 14.0f * fabsf(sinf(tSec * 1.2f));
+      float vibMms = 0.18f + (((int)tSec % 6 == 0) ? 1.10f : 0.02f);
+
+      recordTelemetryToRam(lightLm, audioDb, vibMms);
+    }
+
+    if (nowMs - lastHistoryMs >= 1000UL) {
+      lastHistoryMs = nowMs;
+      sendRamHistoryToClient();
+    }
   }
 }
 
@@ -192,10 +234,11 @@ void handleCommand(const String& payload){
       netMode = mode;
       Serial.println("[OK] Updated netMode -> " + netMode);
     }
-  }else if (strcmp(cmd, "STREAM_MODE") == 0 && doc["mode"].is<const char*>()) {
+  } else if (strcmp(cmd, "STREAM_MODE") == 0 && doc["mode"].is<const char*>()) {
     String sMode = String(doc["mode"].as<const char*>());
     sMode.trim();
-    if (sMode.length() > 0) {
+    sMode.toLowerCase();
+    if (sMode == "live" || sMode == "memory") {
       streamMode = sMode;
       Serial.println("[OK] Updated streamMode -> " + streamMode);
     }
@@ -212,7 +255,7 @@ void connectToWiFi() {
 
   while (WiFi.status() != WL_CONNECTED) {
     delay(500);
-    Serial.print(".");
+    Serial.print("." );
   }
 
   Serial.println("\n[WIFI] Connected!");
@@ -256,3 +299,44 @@ void testReciepts(){
       netMode = "LAN";
       streamMode = "live";
     }
+
+
+  void recordTelemetryToRam(float lightLm, float audioDb, float vibMms) {
+  TelemetryRecord& rec = ramBuffer[ramWriteIdx];
+  //rec.ts = ts;
+  rec.lightLm = lightLm;
+  rec.audioDb = audioDb;
+  rec.vibMms = vibMms;
+
+  ramWriteIdx = (ramWriteIdx + 1) % RAM_BUFFER_SIZE;
+  if (ramCount < RAM_BUFFER_SIZE) {
+    ramCount++;
+  }
+}
+
+const TelemetryRecord& getRamRecordAt(size_t i) {
+  size_t start = (ramCount < RAM_BUFFER_SIZE) ? 0 : ramWriteIdx;
+  size_t actualIdx = (start + i) % RAM_BUFFER_SIZE;
+  return ramBuffer[actualIdx];
+}
+
+void sendRamHistoryToClient() {
+  if (!activeClient || !activeClient.connected()) {
+    return;
+  }
+
+  for (size_t i = 0; i < ramCount; ++i) {
+    const TelemetryRecord& rec = getRamRecordAt(i);
+
+    char line[220];
+    snprintf(
+        line,
+        sizeof(line),
+        "{\"node\":\"Node-01\",\"light_lm\":2%.1f,\"audio\":2%.1f,\"vibrate\":2%.2f}",
+        rec.lightLm,
+        rec.audioDb,
+        rec.vibMms);
+
+    activeClient.println(line);
+  }
+}
