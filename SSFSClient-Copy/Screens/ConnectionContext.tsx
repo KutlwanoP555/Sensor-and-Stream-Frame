@@ -106,7 +106,7 @@ export function ConnectionProvider({children}: {children: ReactNode}) {
         setIp(ipv4);
         setPort(String(service.port));
         if (service.name.startsWith('TestRig')) {
-          zeroconf.stop();
+          zeroconf.stop(); // stops once it finds the test rig, should remove when dealing with multiple devices
         }
       }
     });
@@ -117,10 +117,10 @@ export function ConnectionProvider({children}: {children: ReactNode}) {
       console.error('mDNS scan error:', error);
     });
 
-    zeroconf.scan('ssfs', 'tcp', 'local.');
+    zeroconf.scan('ssfs', 'tcp', 'local.'); // looking for advertising devices
   };
 
-  const toggleConnection = () => {
+  const toggleConnection = () => { // when connect button is pressed
     if (isConnected && socketRef.current) {
       socketRef.current.destroy();
       socketRef.current = null;
@@ -143,8 +143,10 @@ export function ConnectionProvider({children}: {children: ReactNode}) {
       {host: ip.trim(), port: parsedPort},
       () => {
         setIsConnected(true);
-        client.write(`${JSON.stringify({cmd: 'SET_MODE', mode: netMode})}\n`);
-        client.write(`${JSON.stringify({cmd: 'STREAM_MODE', mode: streamMode})}\n`);
+        client.write(JSON.stringify({cmd: 'SET_MODE', mode: netMode})+'\n');
+        client.write(JSON.stringify({cmd: 'STREAM_MODE', mode: streamMode})+'\n');
+        const nowEphochSec = Math.floor(Date.now()/1000);
+        client.write(JSON.stringify({cmd:'SET_TIME',ts:nowEphochSec}) + '\n')
       },
     );
 

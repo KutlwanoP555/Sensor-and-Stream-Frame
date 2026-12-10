@@ -5,6 +5,10 @@ import {ConnectionProvider} from './Screens/ConnectionContext';
 import Live from './Screens/Live';
 import Memory from './Screens/Memory';
 import Connection from './Screens/Connection';
+import AudioPlot from './Screens/AudioPlot';
+import VibrationPlot from './Screens/VibrationPlot';
+import LightPlot from './Screens/LightPlot';
+
 
 export {parseTelemetryPayload} from './Screens/ConnectionContext';
 
@@ -20,7 +24,10 @@ return (
       <Stack.Navigator initialRouteName="Connection">
         <Stack.Screen name="Connection" component={Connection} />
         <Stack.Screen name="Live" component={Live} />
-        <Stack.Screen name="Memory" component={Memory as any} />
+        <Stack.Screen name="Memory" component={Memory} />
+        <Stack.Screen name="Lightplot" component={LightPlot}/>
+        <Stack.Screen name="AudioPlot" component={AudioPlot}/>
+        <Stack.Screen name="VibrationPlot" component={VibrationPlot}/>
       </Stack.Navigator>
     </NavigationContainer>
   </ConnectionProvider>
