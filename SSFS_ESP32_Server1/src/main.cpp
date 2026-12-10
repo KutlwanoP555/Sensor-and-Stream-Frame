@@ -36,6 +36,8 @@ const char* PASS = "Kutlwano";
 const uint16_t TCP_PORT = 8080;
 WiFiServer tcpServer(TCP_PORT);
 WiFiClient activeClient;
+unsigned long lastWiFiAttemptMs = 0;
+bool wifiWasConnected = false;
 unsigned long lastTelemetryMs = 0;
 unsigned long lastHistoryMs = 0;
 int sampleRateHz = 2;
@@ -48,7 +50,7 @@ String streamMode ="live"; // memory or live
 constexpr int ADC_MAX = 4095;
 constexpr float V_REF = 3.3f;
 
-uint8_t samplesize = 10;
+constexpr samplesize = 10;
 
 float AudioMinute[samplesize];
 float LightMinute[samplesize];
@@ -57,10 +59,7 @@ int tracker = 0;
 
 float lightLm = 0UL;
 float audioDb = 0UL;
-float vibMms = 0ULfor (size_t i = 0; i < ramCount; i++) {
-  const TelemetryRecord& rec = getRamRecordAt(i);
-  // format and send rec
-};
+float vibMms = 0UL;
 unsigned long lastMinuteMs = 0;
 
 
@@ -108,7 +107,6 @@ void setup() {
   delay(1000);
 
   connectToWiFi();
-  mDNSSet();
 
   tcpServer.begin();
   tcpServer.setNoDelay(true);
@@ -123,8 +121,22 @@ void setup() {
 }
 
 void loop() {
-  if (WiFi.status() != WL_CONNECTED) {
-    connectToWiFi();
+  if (WiFi.status() == WL_CONNECTED) {
+    if (!wifiWasConnected) {
+      wifiWasConnected = true;
+      Serial.println("\n[WIFI] Connected!");
+      Serial.print("[WIFI] ESP32 IP Address: ");
+      Serial.println(WiFi.localIP());
+      mDNSSet();
+    }
+  } else {
+    if (wifiWasConnected) {
+      MDNS.end();
+      wifiWasConnected = false;
+    }
+    if (millis() - lastWiFiAttemptMs >= 10000UL) {
+      connectToWiFi();
+    }
   }
 
   if (!activeClient || !activeClient.connected()) {
@@ -262,18 +274,10 @@ void handleCommand(const String& payload){
 void connectToWiFi() {
   WiFi.mode(WIFI_STA);
   WiFi.begin(SSID, PASS);
+  lastWiFiAttemptMs = millis();
 
   Serial.print("[WIFI] Connecting to ");
   Serial.print(SSID);
-
-  while (WiFi.status() != WL_CONNECTED) {
-    delay(500);
-    Serial.print("." );
-  }
-
-  Serial.println("\n[WIFI] Connected!");
-  Serial.print("[WIFI] ESP32 IP Address: ");
-  Serial.println(WiFi.localIP());
 }
 
 void mDNSSet(){
