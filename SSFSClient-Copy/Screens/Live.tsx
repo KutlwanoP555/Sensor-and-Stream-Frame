@@ -33,7 +33,7 @@ export default function Live({
       <View style={styles.displayBox}>
         <View style={styles.imageContainer}>
           <Image
-            source={require('./images/Light.jpg')}
+            source={require('../images/Light.jpg')}
             style={styles.image}
           />
         </View>
@@ -43,7 +43,7 @@ export default function Live({
       <View style={styles.displayBox}>
         <View style={styles.imageContainer}>
           <Image
-            source={require('./images/Audio.jpg')}
+            source={require('../images/Audio.jpg')}
             style={styles.image}
           />
         </View>
@@ -55,7 +55,7 @@ export default function Live({
       <View style={styles.displayBox}>
         <View style={styles.imageContainer}>
           <Image
-            source={require('./images/Vibration.jpg')}
+            source={require('../images/Vibration.jpg')}
             style={styles.image}
           />
         </View>
@@ -63,7 +63,7 @@ export default function Live({
           Vibration: {telemetry.vibrate} mm/s
         </Text>
       </View>
-
+{/*  
       <View style={styles.pillContainer}>
         <TouchableOpacity
           style={[
@@ -82,6 +82,7 @@ export default function Live({
           <Text style={styles.pillText}>Memory Stream</Text>
         </TouchableOpacity>
       </View>
+*/ }
 
       <View style={styles.buttonLayout}>
         <Button
