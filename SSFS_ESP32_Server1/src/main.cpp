@@ -5,6 +5,7 @@
 #include <ESPmDNS.h>
 #include <ArduinoJson.h>
 #include <LittleFS.h>
+#include <time.h>
 
 
 const uint8_t GPIO0 = 0; // --
@@ -47,6 +48,22 @@ String streamMode ="live"; // memory or live
 constexpr int ADC_MAX = 4095;
 constexpr float V_REF = 3.3f;
 
+uint8_t samplesize = 10;
+
+float AudioMinute[samplesize];
+float LightMinute[samplesize];
+float VibrationMinute[samplesize];
+int tracker = 0;
+
+float lightLm = 0UL;
+float audioDb = 0UL;
+float vibMms = 0ULfor (size_t i = 0; i < ramCount; i++) {
+  const TelemetryRecord& rec = getRamRecordAt(i);
+  // format and send rec
+};
+unsigned long lastMinuteMs = 0;
+
+
 //---------------------------------------------
 struct TelemetryRecord {
   unsigned long ts;
@@ -72,6 +89,9 @@ void resetModes();
 void recordTelemetryToRam(float lightLm, float audioDb, float vibMms);
 const TelemetryRecord& getRamRecordAt(size_t i);
 void sendRamHistoryToClient();
+void addToArray(float light_lm, float audio, float vibrate);
+void AverageTen();
+
 
 void setup() {
   // put your setup code here, to run once:
@@ -130,6 +150,7 @@ void loop() {
   testReciepts();
 
   unsigned long nowMs = millis();
+  
 
   if (streamMode == "live") {
     digitalWrite(GPIO2, HIGH);
@@ -138,9 +159,9 @@ void loop() {
     if (nowMs - lastTelemetryMs >= intervalMs) {
       lastTelemetryMs = nowMs;
       float tSec = nowMs / 1000.0f;
-      float lightLm = analogReadMilliVolts(ADC_LIGHT);
-      float audioDb = 50.0f + 14.0f * fabsf(sinf(tSec * 1.2f));
-      float vibMms = 0.18f + (((int)tSec % 6 == 0) ? 1.10f : 0.02f);
+      lightLm = analogReadMilliVolts(ADC_LIGHT);
+      audioDb = 50.0f + 14.0f * fabsf(sinf(tSec * 1.2f));
+      vibMms = 0.18f + (((int)tSec % 6 == 0) ? 1.10f : 0.02f);
 
       char jsonLine[220];
       snprintf(
@@ -155,34 +176,26 @@ void loop() {
       );
 
       if (activeClient && activeClient.connected()) {
-        activeClient.println(jsonLine);
+        activeClient.println(jsonLine); // send to sell phone every half second
         Serial.print("[>] Sent: ");
         Serial.println(jsonLine);
+        
       }
     }
   } else if (streamMode == "memory") {
-    digitalWrite(GPIO2, HIGH);
-    unsigned long intervalMs = 1000UL / (sampleRateHz > 0 ? sampleRateHz : 2);
 
-    if (nowMs - lastTelemetryMs >= intervalMs) {
-      lastTelemetryMs = nowMs;
-      float tSec = nowMs / 1000.0f;
-      float lightLm = analogReadMilliVolts(ADC_LIGHT);
-      float audioDb = 50.0f + 14.0f * fabsf(sinf(tSec * 1.2f));
-      float vibMms = 0.18f + (((int)tSec % 6 == 0) ? 1.10f : 0.02f);
+    sendRamHistoryToClient();
+    streamMode = "live";
+    
+  }
 
-      recordTelemetryToRam(lightLm, audioDb, vibMms);
-    }
-
-    if (nowMs - lastHistoryMs >= 1000UL) {
-      lastHistoryMs = nowMs;
-      sendRamHistoryToClient();
-    }
+  unsigned long minutor = millis();
+  unsigned long minuteIntervalMs = 60000UL;
+  if (minutor - lastMinuteMs >= minuteIntervalMs) {
+    lastMinuteMs = nowMs;
+    addToArray(lightLm,audioDb,vibMms); // I  want to call this every minute
   }
 }
-
-
-
 
 
 
@@ -303,7 +316,7 @@ void testReciepts(){
 
   void recordTelemetryToRam(float lightLm, float audioDb, float vibMms) {
   TelemetryRecord& rec = ramBuffer[ramWriteIdx];
-  //rec.ts = ts;
+  rec.ts = time(nullptr);
   rec.lightLm = lightLm;
   rec.audioDb = audioDb;
   rec.vibMms = vibMms;
@@ -325,18 +338,44 @@ void sendRamHistoryToClient() {
     return;
   }
 
-  for (size_t i = 0; i < ramCount; ++i) {
+  for (size_t i = 0; i < ramCount; i++) {
     const TelemetryRecord& rec = getRamRecordAt(i);
 
     char line[220];
     snprintf(
         line,
         sizeof(line),
-        "{\"node\":\"Node-01\",\"light_lm\":2%.1f,\"audio\":2%.1f,\"vibrate\":2%.2f}",
+        "{\"ts\":%lu,\"light_lm\":%.1f,\"audio\":%.1f,\"vibrate\":%.2f}",
+        rec.ts,
         rec.lightLm,
         rec.audioDb,
         rec.vibMms);
 
     activeClient.println(line);
   }
+}
+
+void addToArray(float light_lm, float audio, float vibrate){
+  // this should be call every minute
+  AudioMinute[tracker] = audio;
+  LightMinute[tracker] = light_lm;
+  VibrationMinute[tracker] = vibrate;
+
+  tracker++;
+  if (tracker >= samplesize) {
+    AverageTen();
+    tracker = 0;
+  }
+}
+
+void AverageTen(){
+  float AudioSum = 0.0f;
+  float LightSum = 0.0f;
+  float VibrationSum = 0.0f;
+  for (int i = 0; i < samplesize; i++) {
+    AudioSum += AudioMinute[i];
+    LightSum += LightMinute[i];
+    VibrationSum += VibrationMinute[i];
+  }
+  recordTelemetryToRam(LightSum/samplesize, AudioSum/samplesize, VibrationSum/samplesize);
 }
