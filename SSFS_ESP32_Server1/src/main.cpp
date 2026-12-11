@@ -50,7 +50,7 @@ String streamMode ="live"; // memory or live
 constexpr int ADC_MAX = 4095;
 constexpr float V_REF = 3.3f;
 
-constexpr samplesize = 10;
+constexpr int samplesize = 10;
 
 float AudioMinute[samplesize];
 float LightMinute[samplesize];
@@ -61,6 +61,7 @@ float lightLm = 0UL;
 float audioDb = 0UL;
 float vibMms = 0UL;
 unsigned long lastMinuteMs = 0;
+bool firstConnection = false;
 
 
 //---------------------------------------------
@@ -102,6 +103,9 @@ void setup() {
   pinMode(GPIO12,OUTPUT);  digitalWrite(GPIO12, LOW);
   pinMode(GPIO14,OUTPUT);  digitalWrite(GPIO14, LOW);
 
+  pinMode(GPIO5,OUTPUT);  digitalWrite(GPIO5, LOW); // check every 10 minutes
+  pinMode(GPIO16,OUTPUT);  digitalWrite(GPIO16, LOW); // check every minute
+
   
   Serial.begin(115200);
   delay(1000);
@@ -128,6 +132,7 @@ void loop() {
       Serial.print("[WIFI] ESP32 IP Address: ");
       Serial.println(WiFi.localIP());
       mDNSSet();
+      
     }
   } else {
     if (wifiWasConnected) {
@@ -146,6 +151,10 @@ void loop() {
       activeClient.setNoDelay(true);
       Serial.print("[+] Client connected: ");
       Serial.println(activeClient.remoteIP());
+      if (!firstConnection) {
+        firstConnection = true;
+        lastMinuteMs = millis();
+      }
     }
   }
 
@@ -158,6 +167,8 @@ void loop() {
 
   if (activeClient && activeClient.connected()) {
     listenToClient();
+    firstConnection = true;
+    digitalWrite(GPIO2, HIGH);
   }
   testReciepts();
 
@@ -165,7 +176,7 @@ void loop() {
   
 
   if (streamMode == "live") {
-    digitalWrite(GPIO2, HIGH);
+    
     unsigned long intervalMs = 1000UL / (sampleRateHz > 0 ? sampleRateHz : 2);
 
     if (nowMs - lastTelemetryMs >= intervalMs) {
@@ -200,13 +211,14 @@ void loop() {
     streamMode = "live";
     
   }
-
-  unsigned long minutor = millis();
-  unsigned long minuteIntervalMs = 60000UL;
-  if (minutor - lastMinuteMs >= minuteIntervalMs) {
-    lastMinuteMs = nowMs;
-    addToArray(lightLm,audioDb,vibMms); // I  want to call this every minute
-  }
+  
+  if (firstConnection) { // will record only after the first connection
+    unsigned long minutor = millis();
+    if (minutor - lastMinuteMs >= 60000UL ) {
+      lastMinuteMs = nowMs;
+      addToArray(lightLm,audioDb,vibMms); // I  want to call this every minute
+    }
+ }
 }
 
 
@@ -267,6 +279,12 @@ void handleCommand(const String& payload){
       streamMode = sMode;
       Serial.println("[OK] Updated streamMode -> " + streamMode);
     }
+  }else if(strcmp(cmd, "SET_TIME")==0 && doc["ts"].is<long>()){
+    struct timeval tv;
+    tv.tv_sec = doc["ts"].as<long>(); // Unix epoch seconds from phone
+    tv.tv_usec = 0;
+    settimeofday(&tv, nullptr);
+    Serial.printf("[OK] Clock synced to epoch: %lld\n", tv.tv_sec);
   }
 
 }
@@ -312,13 +330,13 @@ void testReciepts(){
 
   }
 
-  void resetModes(){
+void resetModes(){
       netMode = "LAN";
       streamMode = "live";
     }
 
 
-  void recordTelemetryToRam(float lightLm, float audioDb, float vibMms) {
+void recordTelemetryToRam(float lightLm, float audioDb, float vibMms) {
   TelemetryRecord& rec = ramBuffer[ramWriteIdx];
   rec.ts = time(nullptr);
   rec.lightLm = lightLm;
@@ -329,6 +347,9 @@ void testReciepts(){
   if (ramCount < RAM_BUFFER_SIZE) {
     ramCount++;
   }
+  digitalWrite(GPIO5,HIGH);
+  delay(1000);
+  digitalWrite(GPIO5,LOW);
 }
 
 const TelemetryRecord& getRamRecordAt(size_t i) {
@@ -370,6 +391,10 @@ void addToArray(float light_lm, float audio, float vibrate){
     AverageTen();
     tracker = 0;
   }
+
+  digitalWrite(GPIO16,HIGH);
+  delay(1000);
+  digitalWrite(GPIO16,LOW);
 }
 
 void AverageTen(){
