@@ -30,6 +30,7 @@ export default function Connection({
     discoverDevice,
     toggleConnection,
     setNetworkMode,
+    setStreamMode,
   } = useConnection();
 
   return (
@@ -93,11 +94,19 @@ export default function Connection({
           <Text style={styles.error}>{connectionError}</Text>
         ) : null}
       </View>
-
+    <View style={styles.screenMargin}>
       <Button
-        title="View Live Dashboard"
+        title="Go to Live Dashboard"
         onPress={() => navigation.navigate('Live')}
       />
+      </View>
+      <View style={styles.screenMargin} >
+      <Button
+        
+        title="Go to Memory Dashboard"
+        onPress={() => {setStreamMode('memory');navigation.navigate('Memory')}}
+        />
+    </View>
     </SafeAreaView>
   );
 }
@@ -186,4 +195,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 8,
   },
+  screenMargin:{
+    marginTop: '20'
+  }
 });
