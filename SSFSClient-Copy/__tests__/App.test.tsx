@@ -15,13 +15,31 @@ test('renders correctly', async () => {
 test('parses telemetry JSON', () => {
   expect(
     parseTelemetryPayload(
-      '{"audio":52.5,"light_lm":410.1,"vibrate":0.18}',
+      '{"ts":1730000000,"audio":52.5,"light_lm":410.1,"vibrate":0.18}',
     ),
   ).toEqual({
+    ts: 1730000000,
     audio: 52.5,
     light_lm: 410.1,
     vibrate: 0.18,
+    source: 'live',
   });
+});
+
+test('identifies stored telemetry payloads', () => {
+  expect(
+    parseTelemetryPayload(
+      '{"source":"memory","ts":1730000000,"audio":52.5,"light_lm":410.1,"vibrate":0.18}',
+    ).source,
+  ).toBe('memory');
+});
+
+test('rejects unknown telemetry sources', () => {
+  expect(() =>
+    parseTelemetryPayload(
+      '{"source":"other","ts":1730000000,"audio":52.5,"light_lm":410.1,"vibrate":0.18}',
+    ),
+  ).toThrow('Telemetry payload has an invalid source');
 });
 
 test('rejects malformed telemetry JSON', () => {

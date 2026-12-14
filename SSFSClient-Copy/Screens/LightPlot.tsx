@@ -1,20 +1,18 @@
-import {useNavigation, type NavigationProp, type ParamListBase} from '@react-navigation/native';
 import { SafeAreaView, StyleSheet, Text, View } from 'react-native';
 import { SensorGiftedChart } from '../Sparkline';
-import { useState } from 'react';
 import { useConnection } from './ConnectionContext';
 
 
 
 export default function LightPlot(){
  
-    const {lightHistory} = useConnection();
+    const {memoryLightHistory} = useConnection();
 
     return(
     <SafeAreaView style={styles.container}>
         <View style={styles.card}>
-            <Text style={styles.title}> Light Trend</Text>
-            <SensorGiftedChart values={lightHistory} color='#ffff'/>
+            <Text style={styles.title}> Stored Light Trend</Text>
+            <SensorGiftedChart values={memoryLightHistory} color='#ffff'/>
         </View>
     </SafeAreaView>
     );

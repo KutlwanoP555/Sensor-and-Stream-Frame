@@ -1,4 +1,3 @@
-import {useNavigation, type NavigationProp, type ParamListBase} from '@react-navigation/native';
 import { SafeAreaView, StyleSheet, Text, View } from 'react-native';
 import { SensorGiftedChart } from '../Sparkline';
 import { useConnection } from './ConnectionContext';
@@ -8,12 +7,12 @@ import { useConnection } from './ConnectionContext';
 
 export default function AudioPlot(){
 
-    const {audioHistory} = useConnection();
+    const {memoryAudioHistory} = useConnection();
     return(
     <SafeAreaView style={styles.container}>
         <View style={styles.card}>
-            <Text style={styles.title}> Audio Trend</Text>
-            <SensorGiftedChart values={audioHistory}/>
+            <Text style={styles.title}> Stored Audio Trend</Text>
+            <SensorGiftedChart values={memoryAudioHistory}/>
         </View>
     </SafeAreaView>
     );

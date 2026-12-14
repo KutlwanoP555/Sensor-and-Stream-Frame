@@ -5,7 +5,6 @@ import {
   SafeAreaView,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import {
@@ -13,13 +12,21 @@ import {
   type ParamListBase,
 } from '@react-navigation/native';
 import {useConnection} from './ConnectionContext';
+import {Sparkline} from '../Sparkline';
 
 export default function Live({
   navigation,
 }: {
   navigation: NavigationProp<ParamListBase>;
 }) {
-  const {telemetry, streamMode, setStreamMode, isConnected} = useConnection();
+  const {
+    telemetry,
+    setStreamMode,
+    isConnected,
+    liveAudioHistory,
+    liveLightHistory,
+    liveVibrationHistory,
+  } = useConnection();
 
   return (
     <SafeAreaView style={styles.container}>
@@ -38,6 +45,12 @@ export default function Live({
           />
         </View>
         <Text style={styles.dataText}>Light: {telemetry.light_lm} lm</Text>
+        <Sparkline
+          data={liveLightHistory.map(sample => sample.value)}
+          width={100}
+          height={80}
+          strokeColor="#ffffff"
+        />
       </View>
 
       <View style={styles.displayBox}>
@@ -50,6 +63,13 @@ export default function Live({
         <Text style={[styles.dataText, {color: 'green'}]}>
           Audio: {telemetry.audio} dB
         </Text>
+        <Sparkline
+          data={liveAudioHistory.map(sample => sample.value)}
+          width={100}
+          height={80}
+          strokeColor="#05a20d"
+          fillTopColor="#a1f0a8"
+        />
       </View>
 
       <View style={styles.displayBox}>
@@ -62,6 +82,12 @@ export default function Live({
         <Text style={[styles.dataText, {color: 'cyan'}]}>
           Vibration: {telemetry.vibrate} mm/s
         </Text>
+        <Sparkline
+          data={liveVibrationHistory.map(sample => sample.value)}
+          width={100}
+          height={80}
+          strokeColor="#43edf6"
+        />
       </View>
 {/*  
       <View style={styles.pillContainer}>

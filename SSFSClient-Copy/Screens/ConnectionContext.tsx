@@ -22,6 +22,10 @@ interface TelemetryData {
   vibrate: number;
 }
 
+interface ParsedTelemetryData extends TelemetryData {
+  source: StreamMode;
+}
+
 interface ConnectionContextValue {
   ip: string;
   setIp: (ip: string) => void;
@@ -32,9 +36,12 @@ interface ConnectionContextValue {
   isConnected: boolean;
   connectionError: string;
   telemetry: TelemetryData;
-  audioHistory: SensorSample[];
-  lightHistory: SensorSample[];
-  vibrationHistory: SensorSample[];
+  liveAudioHistory: SensorSample[];
+  liveLightHistory: SensorSample[];
+  liveVibrationHistory: SensorSample[];
+  memoryAudioHistory: SensorSample[];
+  memoryLightHistory: SensorSample[];
+  memoryVibrationHistory: SensorSample[];
   discoverDevice: () => void;
   toggleConnection: () => void;
   setNetworkMode: (mode: NetworkMode) => void;
@@ -52,7 +59,7 @@ type SensorSample = {
 
 
 
-export function parseTelemetryPayload(payload: string): TelemetryData {
+export function parseTelemetryPayload(payload: string): ParsedTelemetryData {
   const parsed: unknown = JSON.parse(payload);
 
   if (typeof parsed !== 'object' || parsed === null) {
@@ -60,22 +67,27 @@ export function parseTelemetryPayload(payload: string): TelemetryData {
   }
 
   const data = parsed as Record<string, unknown>;
+  const source = data.source ?? 'live';
+  if (source !== 'live' && source !== 'memory') {
+    throw new Error('Telemetry payload has an invalid source');
+  }
   const values = [
     data.ts,
-    data.audio ?? data.audio_db,
+    data.audio,
     data.light_lm,
-    data.vibrate ?? data.vib_mms,
+    data.vibrate,
   ].map(Number);
 
   if (values.some(value => !Number.isFinite(value))) {
     throw new Error('Telemetry payload is missing valid sensor values');
   }
 
-      return {
+  return {
       ts: values[0],
       audio: values[1],
       light_lm: values[2],
       vibrate: values[3],
+      source,
     };
 }
 
@@ -96,9 +108,12 @@ export function ConnectionProvider({children}: {children: ReactNode}) {
   const receiveBufferRef = useRef('');
   const sampleCountRef = useRef(0);
 
-  const [audioHistory, setAudioHistory] = useState<SensorSample[]>([]);
-const [lightHistory, setLightHistory] = useState<SensorSample[]>([]);
-const [vibrationHistory, setVibrationHistory] = useState<SensorSample[]>([]);
+  const [liveAudioHistory, setLiveAudioHistory] = useState<SensorSample[]>([]);
+  const [liveLightHistory, setLiveLightHistory] = useState<SensorSample[]>([]);
+  const [liveVibrationHistory, setLiveVibrationHistory] = useState<SensorSample[]>([]);
+  const [memoryAudioHistory, setMemoryAudioHistory] = useState<SensorSample[]>([]);
+  const [memoryLightHistory, setMemoryLightHistory] = useState<SensorSample[]>([]);
+  const [memoryVibrationHistory, setMemoryVibrationHistory] = useState<SensorSample[]>([]);
 
   useEffect(() => {
     return () => {
@@ -176,9 +191,12 @@ const [vibrationHistory, setVibrationHistory] = useState<SensorSample[]>([]);
       receiveBufferRef.current += data.toString();
       const lines = receiveBufferRef.current.split('\n');
       receiveBufferRef.current = lines.pop() ?? '';
-      const audioBatch: SensorSample[] = [];
-      const lightBatch: SensorSample[] = [];
-      const vibrationBatch: SensorSample[] = [];
+      const liveAudioBatch: SensorSample[] = [];
+      const liveLightBatch: SensorSample[] = [];
+      const liveVibrationBatch: SensorSample[] = [];
+      const memoryAudioBatch: SensorSample[] = [];
+      const memoryLightBatch: SensorSample[] = [];
+      const memoryVibrationBatch: SensorSample[] = [];
 
       for (const line of lines) {
         const payload = line.trim();
@@ -188,11 +206,14 @@ const [vibrationHistory, setVibrationHistory] = useState<SensorSample[]>([]);
 
         try {
           const parsed = parseTelemetryPayload(payload);
-          setTelemetry(parsed);
+          if (parsed.source === 'live') {
+            setTelemetry(parsed);
+          }
           const timestamp = new Date(parsed.ts * 1000);
-          const sampleNumber = ++sampleCountRef.current;
+          const sampleNumber =
+            parsed.source === 'live' ? ++sampleCountRef.current : 0;
           const labelProps: Pick<SensorSample, 'label' | 'labelTextStyle'> =
-            sampleNumber % 24 === 0
+            sampleNumber > 0 && sampleNumber % 48 === 0
               ? {
                   label: timestamp.toLocaleDateString('en', {
                     day: '2-digit',
@@ -203,22 +224,40 @@ const [vibrationHistory, setVibrationHistory] = useState<SensorSample[]>([]);
               : {};
           const date = timestamp.toISOString();
 
-          audioBatch.push({ value: parsed.audio, date, ...labelProps });
-          lightBatch.push({ value: parsed.light_lm, date, ...labelProps });
-          vibrationBatch.push({ value: parsed.vibrate, date, ...labelProps });
+          const audioSample = {value: parsed.audio, date, ...labelProps};
+          const lightSample = {value: parsed.light_lm, date, ...labelProps};
+          const vibrationSample = {value: parsed.vibrate, date, ...labelProps};
+          if (parsed.source === 'live') {
+            liveAudioBatch.push(audioSample);
+            liveLightBatch.push(lightSample);
+            liveVibrationBatch.push(vibrationSample);
+          } else {
+            memoryAudioBatch.push(audioSample);
+            memoryLightBatch.push(lightSample);
+            memoryVibrationBatch.push(vibrationSample);
+          }
         } catch (error) {
           console.error('Error parsing server data:', error);
         }
       }
 
-      if (audioBatch.length) {
-      setAudioHistory(previous => [...previous, ...audioBatch].slice(-500));
+      if (liveAudioBatch.length) {
+        setLiveAudioHistory(previous => [...previous, ...liveAudioBatch].slice(-500));
       }
-      if (lightBatch.length) {
-        setLightHistory(previous => [...previous, ...lightBatch].slice(-500));
+      if (liveLightBatch.length) {
+        setLiveLightHistory(previous => [...previous, ...liveLightBatch].slice(-500));
       }
-      if (vibrationBatch.length) {
-        setVibrationHistory(previous => [...previous, ...vibrationBatch].slice(-500));
+      if (liveVibrationBatch.length) {
+        setLiveVibrationHistory(previous => [...previous, ...liveVibrationBatch].slice(-500));
+      }
+      if (memoryAudioBatch.length) {
+        setMemoryAudioHistory(previous => [...previous, ...memoryAudioBatch]);
+      }
+      if (memoryLightBatch.length) {
+        setMemoryLightHistory(previous => [...previous, ...memoryLightBatch]);
+      }
+      if (memoryVibrationBatch.length) {
+        setMemoryVibrationHistory(previous => [...previous, ...memoryVibrationBatch]);
       }
     });
 
@@ -248,6 +287,11 @@ const [vibrationHistory, setVibrationHistory] = useState<SensorSample[]>([]);
 
   const setStreamMode = (mode: StreamMode) => {
     setStreamModeState(mode);
+    if (mode === 'memory') {
+      setMemoryAudioHistory([]);
+      setMemoryLightHistory([]);
+      setMemoryVibrationHistory([]);
+    }
     sendCommand({cmd: 'STREAM_MODE', mode});
   };
 
@@ -267,9 +311,12 @@ const [vibrationHistory, setVibrationHistory] = useState<SensorSample[]>([]);
         toggleConnection,
         setNetworkMode,
         setStreamMode,
-       audioHistory,
-        lightHistory,
-        vibrationHistory,
+        liveAudioHistory,
+        liveLightHistory,
+        liveVibrationHistory,
+        memoryAudioHistory,
+        memoryLightHistory,
+        memoryVibrationHistory,
       }}>
       {children}
     </ConnectionContext.Provider>
