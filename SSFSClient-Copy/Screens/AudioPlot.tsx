@@ -2,13 +2,16 @@ import {useNavigation, type NavigationProp, type ParamListBase} from '@react-nav
 import { SafeAreaView, StyleSheet, Text, View } from 'react-native';
 import { SensorGiftedChart } from '../Sparkline';
 import { useState } from 'react';
+import { useConnection } from './ConnectionContext';
 
 
 
 
 export default function AudioPlot(){
 
-    const [audioValues, setAudioValues] = useState([
+    const {audioHistory} = useConnection();
+
+    /* const [audioValues, setAudioValues] = useState([
     {value: 160, date: '1 Apr 2022'},
     {value: 180, date: '2 Apr 2022'},
     {value: 190, date: '3 Apr 2022'},
@@ -62,13 +65,13 @@ export default function AudioPlot(){
     {value: 280, date: '3 May 2022'},
     {value: 250, date: '4 May 2022'},
     {value: 210, date: '5 May 2022'},
-  ]);
+  ]); */
 
     return(
     <SafeAreaView style={styles.container}>
         <View style={styles.card}>
             <Text style={styles.title}> Audio Trend</Text>
-            <SensorGiftedChart values={audioValues}/>
+            <SensorGiftedChart values={audioHistory}/>
         </View>
     </SafeAreaView>
     );

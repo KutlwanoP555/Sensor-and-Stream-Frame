@@ -2,10 +2,16 @@ import {useNavigation, type NavigationProp, type ParamListBase} from '@react-nav
 import { useState } from 'react';
 import { SafeAreaView, StyleSheet, Text, View } from 'react-native';
 import { SensorGiftedChart } from '../Sparkline';
+import { useConnection } from './ConnectionContext';
 
 export default function VibrationPlot(){
 
-const [audioValues, setAudioValues] = useState([
+
+    
+    const {vibrationHistory} = useConnection();
+
+
+/* const [audioValues, setAudioValues] = useState([
     {value: 160, date: '1 Apr 2022'},
     {value: 180, date: '2 Apr 2022'},
     {value: 190, date: '3 Apr 2022'},
@@ -60,12 +66,12 @@ const [audioValues, setAudioValues] = useState([
     {value: 250, date: '4 May 2022'},
     {value: 210, date: '5 May 2022'},
   ]);
-
+ */
     return(
     <SafeAreaView style={styles.container}>
         <View style={styles.card}>
             <Text style={styles.title}> Vibration Trend</Text>
-            <SensorGiftedChart values={audioValues} color='#43edf6'/>
+            <SensorGiftedChart values={vibrationHistory} color='#43edf6'/>
         </View>
     </SafeAreaView>
     );

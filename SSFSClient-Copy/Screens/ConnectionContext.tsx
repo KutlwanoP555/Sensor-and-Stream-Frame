@@ -31,6 +31,9 @@ interface ConnectionContextValue {
   isConnected: boolean;
   connectionError: string;
   telemetry: TelemetryData;
+  audioHistory: SensorSample[];
+  lightHistory: SensorSample[];
+  vibrationHistory: SensorSample[];
   discoverDevice: () => void;
   toggleConnection: () => void;
   setNetworkMode: (mode: NetworkMode) => void;
@@ -38,6 +41,10 @@ interface ConnectionContextValue {
 }
 
 const ConnectionContext = createContext<ConnectionContextValue | null>(null);
+
+type SensorSample = { value: number; date: string };
+
+
 
 export function parseTelemetryPayload(payload: string): TelemetryData {
   const parsed: unknown = JSON.parse(payload);
@@ -48,6 +55,7 @@ export function parseTelemetryPayload(payload: string): TelemetryData {
 
   const data = parsed as Record<string, unknown>;
   const values = [
+    /*data.ts ??*/
     data.audio ?? data.audio_db,
     data.light_lm,
     data.vibrate ?? data.vib_mms,
@@ -57,11 +65,11 @@ export function parseTelemetryPayload(payload: string): TelemetryData {
     throw new Error('Telemetry payload is missing valid sensor values');
   }
 
-  return {
-    audio: values[0],
-    light_lm: values[1],
-    vibrate: values[2],
-  };
+      return {
+      audio: values[0],
+      light_lm: values[1],
+      vibrate: values[2],
+    };
 }
 
 export function ConnectionProvider({children}: {children: ReactNode}) {
@@ -78,6 +86,10 @@ export function ConnectionProvider({children}: {children: ReactNode}) {
   });
   const socketRef = useRef<Tcpsocket.Socket | null>(null);
   const receiveBufferRef = useRef('');
+
+  const [audioHistory, setAudioHistory] = useState<SensorSample[]>([]);
+const [lightHistory, setLightHistory] = useState<SensorSample[]>([]);
+const [vibrationHistory, setVibrationHistory] = useState<SensorSample[]>([]);
 
   useEffect(() => {
     return () => {
@@ -155,6 +167,9 @@ export function ConnectionProvider({children}: {children: ReactNode}) {
       receiveBufferRef.current += data.toString();
       const lines = receiveBufferRef.current.split('\n');
       receiveBufferRef.current = lines.pop() ?? '';
+      const audioBatch: SensorSample[] = [];
+      const lightBatch: SensorSample[] = [];
+      const vibrationBatch: SensorSample[] = [];
 
       for (const line of lines) {
         const payload = line.trim();
@@ -163,10 +178,25 @@ export function ConnectionProvider({children}: {children: ReactNode}) {
         }
 
         try {
-          setTelemetry(parseTelemetryPayload(payload));
+          const parsed = parseTelemetryPayload(payload);
+          setTelemetry(parsed);
+          const date = new Date().toISOString();
+          audioBatch.push({ value: parsed.audio, date });
+          lightBatch.push({ value: parsed.light_lm, date });
+          vibrationBatch.push({ value: parsed.vibrate, date });
         } catch (error) {
           console.error('Error parsing server data:', error);
         }
+      }
+
+      if (audioBatch.length) {
+      setAudioHistory(previous => [...previous, ...audioBatch].slice(-500));
+      }
+      if (lightBatch.length) {
+        setLightHistory(previous => [...previous, ...lightBatch].slice(-500));
+      }
+      if (vibrationBatch.length) {
+        setVibrationHistory(previous => [...previous, ...vibrationBatch].slice(-500));
       }
     });
 
@@ -215,6 +245,9 @@ export function ConnectionProvider({children}: {children: ReactNode}) {
         toggleConnection,
         setNetworkMode,
         setStreamMode,
+       audioHistory,
+        lightHistory,
+        vibrationHistory,
       }}>
       {children}
     </ConnectionContext.Provider>

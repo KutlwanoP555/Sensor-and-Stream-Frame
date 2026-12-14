@@ -72,7 +72,7 @@ struct TelemetryRecord {
   float vibMms;
 };
 
-constexpr size_t RAM_BUFFER_SIZE = 120; // e.g., last 120 records in SRAM
+constexpr size_t RAM_BUFFER_SIZE = 1008; // e.g., last 120 records in SRAM
 TelemetryRecord ramBuffer[RAM_BUFFER_SIZE];
 size_t ramWriteIdx = 0;
 size_t ramCount = 0;
