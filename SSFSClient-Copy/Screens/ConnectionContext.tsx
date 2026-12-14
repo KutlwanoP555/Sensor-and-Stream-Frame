@@ -16,6 +16,7 @@ type NetworkMode = 'LAN' | 'WAN';
 type StreamMode = 'live' | 'memory';
 
 interface TelemetryData {
+  ts: number;
   audio: number;
   light_lm: number;
   vibrate: number;
@@ -42,7 +43,12 @@ interface ConnectionContextValue {
 
 const ConnectionContext = createContext<ConnectionContextValue | null>(null);
 
-type SensorSample = { value: number; date: string };
+type SensorSample = {
+  value: number;
+  date: string;
+  label?: string;
+  labelTextStyle?: { color: string; width: number };
+};
 
 
 
@@ -55,7 +61,7 @@ export function parseTelemetryPayload(payload: string): TelemetryData {
 
   const data = parsed as Record<string, unknown>;
   const values = [
-    /*data.ts ??*/
+    data.ts,
     data.audio ?? data.audio_db,
     data.light_lm,
     data.vibrate ?? data.vib_mms,
@@ -66,9 +72,10 @@ export function parseTelemetryPayload(payload: string): TelemetryData {
   }
 
       return {
-      audio: values[0],
-      light_lm: values[1],
-      vibrate: values[2],
+      ts: values[0],
+      audio: values[1],
+      light_lm: values[2],
+      vibrate: values[3],
     };
 }
 
@@ -80,12 +87,14 @@ export function ConnectionProvider({children}: {children: ReactNode}) {
   const [isConnected, setIsConnected] = useState(false);
   const [connectionError, setConnectionError] = useState('');
   const [telemetry, setTelemetry] = useState<TelemetryData>({
+    ts: 0,
     audio: 0,
     light_lm: 0,
     vibrate: 0,
   });
   const socketRef = useRef<Tcpsocket.Socket | null>(null);
   const receiveBufferRef = useRef('');
+  const sampleCountRef = useRef(0);
 
   const [audioHistory, setAudioHistory] = useState<SensorSample[]>([]);
 const [lightHistory, setLightHistory] = useState<SensorSample[]>([]);
@@ -180,10 +189,23 @@ const [vibrationHistory, setVibrationHistory] = useState<SensorSample[]>([]);
         try {
           const parsed = parseTelemetryPayload(payload);
           setTelemetry(parsed);
-          const date = new Date().toISOString();
-          audioBatch.push({ value: parsed.audio, date });
-          lightBatch.push({ value: parsed.light_lm, date });
-          vibrationBatch.push({ value: parsed.vibrate, date });
+          const timestamp = new Date(parsed.ts * 1000);
+          const sampleNumber = ++sampleCountRef.current;
+          const labelProps: Pick<SensorSample, 'label' | 'labelTextStyle'> =
+            sampleNumber % 24 === 0
+              ? {
+                  label: timestamp.toLocaleDateString('en', {
+                    day: '2-digit',
+                    month: 'short',
+                  }),
+                  labelTextStyle: { color: 'lightgray', width: 60 },
+                }
+              : {};
+          const date = timestamp.toISOString();
+
+          audioBatch.push({ value: parsed.audio, date, ...labelProps });
+          lightBatch.push({ value: parsed.light_lm, date, ...labelProps });
+          vibrationBatch.push({ value: parsed.vibrate, date, ...labelProps });
         } catch (error) {
           console.error('Error parsing server data:', error);
         }
