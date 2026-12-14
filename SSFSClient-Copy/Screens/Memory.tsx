@@ -11,7 +11,7 @@ import {
  } from 'react-native';
 import React from 'react'
 import {useConnection} from './ConnectionContext';
-import { Sparkline } from '../Sparkline';
+import { Sparkline, SensorGiftedChart } from '../Sparkline';
 
 
 export default function Memory({
@@ -32,7 +32,7 @@ export default function Memory({
 
     <View style={styles.displayBox}>
         <View style={styles.imageContainer}>
-          <Pressable onPress={() => {/* handleLightMemoryPress */console.log("Presssed Button")}}>
+          <Pressable onPress={() => {/* handleLightMemoryPress */console.log("Presssed Button"), navigation.navigate('Lightplot')}}>
             <Image
               source={require('../images/Light.jpg')}
               style={styles.image}
@@ -40,14 +40,14 @@ export default function Memory({
 
           </Pressable>
         </View>
-        <Pressable onPress={() => {/* handleLightMemoryPress */console.log("Presssed Button")}}>
+        <Pressable onPress={() => {/* handleLightMemoryPress */console.log("Presssed Button"), navigation.navigate('Lightplot')}}>
           <Sparkline data={[20,   59, 45, 25, 24, 26, 28, 27, 29, 33, 38, 41, 45, 43, 46, 44, 51, 51]} fillBottomColor='black' strokeColor = '#ffffff' fillTopColor='#909090' />
         </Pressable>
        </View>
 
       <View style={styles.displayBox}>
         <View style={styles.imageContainer}>
-          <Pressable onPress={() => console.log('Pressed Audio')}>
+          <Pressable onPress={() => {console.log('Pressed Audio'), navigation.navigate('AudioPlot')}}>
             <Image
               source={require('../images/Audio.jpg')}
               style={styles.image}
@@ -55,7 +55,7 @@ export default function Memory({
           </Pressable>
         </View>
        <View>
-        <Pressable onPress={() => console.log('Pressed Audio')}>
+        <Pressable onPress={() => {console.log('Pressed Audio'), navigation.navigate('AudioPlot') }}>
           <Sparkline data={[20, 50, 59, 45, 25, 24, 26, 28, 27, 29, 33, 38, 41, 45, 43, 46, 44, 51, 51]} fillBottomColor='black' strokeColor = '#05a20d' fillTopColor='#a1f0a8'/>
         </Pressable>
         </View>
@@ -65,7 +65,7 @@ export default function Memory({
       
       <View style={styles.displayBox}>
         <View style={styles.imageContainer}>
-          <Pressable onPress={() => {console.log("onpress")}}>
+          <Pressable onPress={() => {console.log("onpress"), navigation.navigate('VibrationPlot')}}>
           <Image
             source={require('../images/Vibration.jpg')}
             style={styles.image}
@@ -73,7 +73,7 @@ export default function Memory({
           </Pressable>
         </View>
        <View>
-        <Pressable onPress={() => {console.log("onpress")}}>
+        <Pressable onPress={() => {console.log("onpress"), navigation.navigate('VibrationPlot')}}>
           <Sparkline data={[20, 50, 59, 45, 25, 24, 26, 28, 27, 29, 33, 38, 41, 45, 43, 46, 44, 51, 51]} fillBottomColor='black'  />
         </Pressable>
         </View>

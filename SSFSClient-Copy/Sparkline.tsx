@@ -1,8 +1,10 @@
 /* Gemini generated */
 
 import React from 'react';
-import { View } from 'react-native';
-import Svg, { Path, Line, Circle, Defs, LinearGradient, Stop } from 'react-native-svg';
+import { View,Text } from 'react-native';
+import Svg, { Path, Defs, LinearGradient, Stop } from 'react-native-svg';
+import { LineChart, type lineDataItem  } from 'react-native-gifted-charts';
+
 
 interface SparklineProps {
   data: number[];
@@ -21,7 +23,6 @@ export const Sparkline: React.FC<SparklineProps> = ({
   strokeColor = '#059391',
   fillTopColor = '#b5fdfb',
   fillBottomColor = '#ede9fe',
-  activeIndex,
 }) => {
   if (!data || data.length < 2) {
     return <View style={{ width, height }} />;
@@ -75,3 +76,106 @@ export const Sparkline: React.FC<SparklineProps> = ({
     </Svg>
   );
 };
+
+type SensorDataPoint = lineDataItem & {
+  value: number;
+  date?: string;
+};
+
+interface SensorGiftedChartProps {
+  data?: number[],
+      height?:number,
+      color?: string,
+      thickness?: number,
+      startFillColor?: string,
+      endFillColor?: string
+      startOpacity?: number,
+      endOpacity?: number,
+      values: SensorDataPoint[];
+}
+
+
+
+
+export function SensorGiftedChart({
+  values,
+  color = '#00ff83',
+  
+}: SensorGiftedChartProps) {
+  
+
+  if (values.length < 2) {
+    return <View style={{ height: 120 }} />;
+  }
+
+  return (
+   <View
+      style={{
+        paddingVertical: 40,
+        paddingLeft: 10,
+        backgroundColor: '#1C1C1C',
+      }}>
+          <LineChart
+          areaChart
+          data={values}
+          rotateLabel
+          width={270}
+          height={200}
+          hideDataPoints
+          dataPointsColor="yellow"
+          dataPointsRadius={5}
+          spacing={270 / (values.length - 1)}
+          color={color}
+          thickness={2}
+          startFillColor="rgba(20,105,81,0.3)"
+          endFillColor="rgba(20,85,81,0.01)"
+          startOpacity={0.9}
+          endOpacity={0.2}
+          initialSpacing={0}
+          endSpacing={0}
+          noOfSections={6}
+         /* maxValue={600}*/
+          yAxisColor="white"
+          yAxisThickness={0}
+          rulesType="solid"
+          rulesColor="gray"
+          yAxisTextStyle={{color: 'gray'}}
+          xAxisColor="lightgray"
+           pointerConfig={{
+            pointerStripHeight: 160,
+            pointerStripColor: 'lightgray',
+            pointerStripWidth: 2,
+            pointerColor: 'lightgray',
+            radius: 6,
+            pointerLabelWidth: 100,
+            pointerLabelHeight: 90,
+            activatePointersOnLongPress: true,
+            autoAdjustPointerLabelPosition: false,
+            pointerLabelComponent: (items: { value: number; date?: string }[]) => {
+              return (
+                <View
+                  style={{
+                    height: 50,
+                    width: 100,
+                    justifyContent: 'center',
+                    marginTop: 10,
+                    marginLeft: -40,
+                  }}>
+                  <Text style={{color: 'white', fontSize: 14, marginBottom:6,textAlign:'center'}}>
+                    {items[0].date}
+                  </Text>
+  
+                  <View style={{paddingHorizontal:14,paddingVertical:6, borderRadius:16, backgroundColor:'white'}}>
+                    <Text style={{fontWeight: 'bold',textAlign:'center'}}>
+                      { items[0].value + '.0'}
+                    </Text>
+                  </View>
+                </View>
+              )
+            },
+          
+          }} 
+        />
+      </View>  
+  );
+}
