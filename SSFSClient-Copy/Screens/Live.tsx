@@ -82,7 +82,7 @@ export default function Live({
           <Text style={styles.pillText}>Memory Stream</Text>
         </TouchableOpacity>
       </View>
-*/ }
+ */ }
 
       <View style={styles.buttonLayout}>
         <Button

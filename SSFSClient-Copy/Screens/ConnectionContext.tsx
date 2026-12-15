@@ -67,6 +67,8 @@ export function parseTelemetryPayload(payload: string): TelemetryData {
     data.vibrate ?? data.vib_mms,
   ].map(Number);
 
+  
+
   if (values.some(value => !Number.isFinite(value))) {
     throw new Error('Telemetry payload is missing valid sensor values');
   }
@@ -95,6 +97,7 @@ export function ConnectionProvider({children}: {children: ReactNode}) {
   const socketRef = useRef<Tcpsocket.Socket | null>(null);
   const receiveBufferRef = useRef('');
   const sampleCountRef = useRef(0);
+  const streamModeRef = useRef<StreamMode>(streamMode);
 
   const [audioHistory, setAudioHistory] = useState<SensorSample[]>([]);
 const [lightHistory, setLightHistory] = useState<SensorSample[]>([]);
@@ -186,13 +189,19 @@ const [vibrationHistory, setVibrationHistory] = useState<SensorSample[]>([]);
           continue;
         }
 
+        if (payload === 'HISTORY_COMPLETE') {
+          streamModeRef.current = 'live';
+          setStreamModeState('live');
+          continue;
+        }
+
         try {
           const parsed = parseTelemetryPayload(payload);
           setTelemetry(parsed);
           const timestamp = new Date(parsed.ts * 1000);
           const sampleNumber = ++sampleCountRef.current;
           const labelProps: Pick<SensorSample, 'label' | 'labelTextStyle'> =
-            sampleNumber % 24 === 0
+            sampleNumber % 48 === 0
               ? {
                   label: timestamp.toLocaleDateString('en', {
                     day: '2-digit',
@@ -202,23 +211,24 @@ const [vibrationHistory, setVibrationHistory] = useState<SensorSample[]>([]);
                 }
               : {};
           const date = timestamp.toISOString();
-
-          audioBatch.push({ value: parsed.audio, date, ...labelProps });
-          lightBatch.push({ value: parsed.light_lm, date, ...labelProps });
-          vibrationBatch.push({ value: parsed.vibrate, date, ...labelProps });
+          if (streamModeRef.current === 'memory') {
+            audioBatch.push({ value: parsed.audio, date, ...labelProps });
+            lightBatch.push({ value: parsed.light_lm, date, ...labelProps });
+            vibrationBatch.push({ value: parsed.vibrate, date, ...labelProps });
+          }
         } catch (error) {
           console.error('Error parsing server data:', error);
         }
       }
 
       if (audioBatch.length) {
-      setAudioHistory(previous => [...previous, ...audioBatch].slice(-500));
+        setAudioHistory(previous => [...previous, ...audioBatch]);
       }
       if (lightBatch.length) {
-        setLightHistory(previous => [...previous, ...lightBatch].slice(-500));
+        setLightHistory(previous => [...previous, ...lightBatch]);
       }
       if (vibrationBatch.length) {
-        setVibrationHistory(previous => [...previous, ...vibrationBatch].slice(-500));
+        setVibrationHistory(previous => [...previous, ...vibrationBatch]);
       }
     });
 
@@ -247,6 +257,7 @@ const [vibrationHistory, setVibrationHistory] = useState<SensorSample[]>([]);
   };
 
   const setStreamMode = (mode: StreamMode) => {
+    streamModeRef.current = mode;
     setStreamModeState(mode);
     sendCommand({cmd: 'STREAM_MODE', mode});
   };
@@ -267,9 +278,10 @@ const [vibrationHistory, setVibrationHistory] = useState<SensorSample[]>([]);
         toggleConnection,
         setNetworkMode,
         setStreamMode,
-       audioHistory,
+        audioHistory,
         lightHistory,
         vibrationHistory,
+        
       }}>
       {children}
     </ConnectionContext.Provider>

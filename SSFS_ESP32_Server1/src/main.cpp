@@ -214,7 +214,7 @@ void loop() {
   
   if (firstConnection) { // will record only after the first connection
     unsigned long minutor = millis();
-    if (minutor - lastMinuteMs >= 60000UL ) {
+    if (minutor - lastMinuteMs >= 600UL ) {
       lastMinuteMs = nowMs;
       addToArray(lightLm,audioDb,vibMms); // I  want to call this every minute
     }
@@ -378,6 +378,8 @@ void sendRamHistoryToClient() {
 
     activeClient.println(line);
   }
+
+  activeClient.println("HISTORY_COMPLETE");
 }
 
 void addToArray(float light_lm, float audio, float vibrate){
