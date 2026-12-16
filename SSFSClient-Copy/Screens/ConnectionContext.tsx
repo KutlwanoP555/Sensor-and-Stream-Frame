@@ -222,13 +222,13 @@ const [vibrationHistory, setVibrationHistory] = useState<SensorSample[]>([]);
       }
 
       if (audioBatch.length) {
-        setAudioHistory(previous => [...previous, ...audioBatch]);
+        setAudioHistory([ ...audioBatch]);
       }
       if (lightBatch.length) {
-        setLightHistory(previous => [...previous, ...lightBatch]);
+        setLightHistory([...lightBatch]);
       }
       if (vibrationBatch.length) {
-        setVibrationHistory(previous => [...previous, ...vibrationBatch]);
+        setVibrationHistory([...vibrationBatch]);
       }
       
     });
