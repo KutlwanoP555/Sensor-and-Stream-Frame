@@ -107,6 +107,10 @@ export default function Connection({
         onPress={() => {setStreamMode('memory');navigation.navigate('Memory')}}
         />
     </View>
+    <Button
+      title='Go to GraphandLive'
+      onPress={() => {setStreamMode('memory');navigation.navigate('GraphandLive')}}
+    />
     </SafeAreaView>
   );
 }

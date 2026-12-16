@@ -8,6 +8,7 @@ import Connection from './Screens/Connection';
 import AudioPlot from './Screens/AudioPlot';
 import VibrationPlot from './Screens/VibrationPlot';
 import LightPlot from './Screens/LightPlot';
+import { GraphandLive } from './Screens/GraphandLive';
 
 
 export {parseTelemetryPayload} from './Screens/ConnectionContext';
@@ -28,6 +29,7 @@ return (
         <Stack.Screen name="Lightplot" component={LightPlot}/>
         <Stack.Screen name="AudioPlot" component={AudioPlot}/>
         <Stack.Screen name="VibrationPlot" component={VibrationPlot}/>
+        <Stack.Screen name="GraphandLive" component={GraphandLive}/>
       </Stack.Navigator>
     </NavigationContainer>
   </ConnectionProvider>
