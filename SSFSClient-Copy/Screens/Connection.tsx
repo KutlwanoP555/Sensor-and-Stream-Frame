@@ -102,15 +102,12 @@ export default function Connection({
       </View>
       <View style={styles.screenMargin} >
       <Button
-        
-        title="Go to Memory Dashboard"
-        onPress={() => {setStreamMode('memory');navigation.navigate('Memory')}}
-        />
-    </View>
-    <Button
       title='Go to GraphandLive'
       onPress={() => {setStreamMode('memory');navigation.navigate('GraphandLive')}}
     />
+    
+    </View>
+    
     </SafeAreaView>
   );
 }
