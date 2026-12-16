@@ -1,4 +1,4 @@
-/* Gemini generated */
+/* Gemini generated mostly*/
 
 import React from 'react';
 import { View,Text } from 'react-native';
@@ -100,6 +100,9 @@ interface SensorGiftedChartProps {
 export function SensorGiftedChart({
   values,
   color = '#00ff83',
+  startFillColor = '#075200',
+  endFillColor="rgba(20,85,81,0.01)"
+
   
 }: SensorGiftedChartProps) {
   
@@ -107,6 +110,8 @@ export function SensorGiftedChart({
   if (values.length < 2) {
     return <View style={{ height: 120 }} />;
   }
+
+
 
   return (
    <View
@@ -118,23 +123,25 @@ export function SensorGiftedChart({
           <LineChart
           areaChart
           data={values}
+          showScrollIndicator={true}
+          disableScroll={false}
+          nestedScrollEnabled={true}
           rotateLabel
           width={270}
           height={200}
           hideDataPoints
           dataPointsColor="yellow"
           dataPointsRadius={5}
-          spacing={270 / (values.length - 1)}
+          spacing={5}
           color={color}
           thickness={2}
-          startFillColor="rgba(20,105,81,0.3)"
-          endFillColor="rgba(20,85,81,0.01)"
+          startFillColor={startFillColor}
+          endFillColor={endFillColor}
           startOpacity={0.9}
           endOpacity={0.2}
           initialSpacing={0}
           endSpacing={0}
-          noOfSections={6}
-         /* maxValue={600}*/
+          noOfSections={10}
           yAxisColor="white"
           yAxisThickness={0}
           rulesType="solid"

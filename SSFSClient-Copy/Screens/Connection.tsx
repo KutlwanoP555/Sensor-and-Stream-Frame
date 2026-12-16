@@ -1,7 +1,6 @@
 import React from 'react';
 import {
   Button,
-  SafeAreaView,
   StyleSheet,
   Text,
   TextInput,
@@ -13,6 +12,7 @@ import {
   type ParamListBase,
 } from '@react-navigation/native';
 import {useConnection} from './ConnectionContext';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 export default function Connection({
   navigation,
@@ -105,7 +105,7 @@ export default function Connection({
       title='Go to GraphandLive'
       onPress={() => {setStreamMode('memory');navigation.navigate('GraphandLive')}}
     />
-    
+
     </View>
     
     </SafeAreaView>

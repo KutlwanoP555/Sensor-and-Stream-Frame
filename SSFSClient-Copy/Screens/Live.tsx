@@ -2,7 +2,6 @@ import React from 'react';
 import {
   Button,
   Image,
-  SafeAreaView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -13,13 +12,14 @@ import {
   type ParamListBase,
 } from '@react-navigation/native';
 import {useConnection} from './ConnectionContext';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 export default function Live({
   navigation,
 }: {
   navigation: NavigationProp<ParamListBase>;
 }) {
-  const {telemetry, streamMode, setStreamMode, isConnected} = useConnection();
+  const {telemetry, setStreamMode, isConnected} = useConnection();
 
   return (
     <SafeAreaView style={styles.container}>

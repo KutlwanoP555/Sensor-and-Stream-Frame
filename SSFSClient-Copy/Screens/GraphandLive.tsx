@@ -1,4 +1,4 @@
-import { SafeAreaView, 
+import {  
         ScrollView, 
         View, 
         StyleSheet, 
@@ -9,6 +9,7 @@ from "react-native";
 import { useConnection } from "./ConnectionContext";
 import { SensorGiftedChart } from "../Sparkline";
 import { NavigationProp, ParamListBase } from "@react-navigation/native";
+import { SafeAreaView } from "react-native-safe-area-context";
 
 export function GraphandLive({
   navigation,
@@ -16,7 +17,7 @@ export function GraphandLive({
   navigation: NavigationProp<ParamListBase>;
 }){
 
-const {isConnected, setStreamMode,telemetry,vibrationHistory,lightHistory,audioHistory} = useConnection();
+const {isConnected,telemetry,vibrationHistory,lightHistory,audioHistory} = useConnection();
 
     return(
         <SafeAreaView   style={styles.ScrollBox}>

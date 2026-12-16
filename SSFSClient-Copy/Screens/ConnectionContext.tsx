@@ -230,6 +230,7 @@ const [vibrationHistory, setVibrationHistory] = useState<SensorSample[]>([]);
       if (vibrationBatch.length) {
         setVibrationHistory(previous => [...previous, ...vibrationBatch]);
       }
+      
     });
 
     client.on('error', error => {
