@@ -170,7 +170,7 @@ const [vibrationHistory, setVibrationHistory] = useState<SensorSample[]>([]);
         setIsConnected(true);
         client.write(JSON.stringify({cmd: 'SET_MODE', mode: netMode})+'\n');
         client.write(JSON.stringify({cmd: 'STREAM_MODE', mode: streamMode})+'\n');
-        const nowEphochSec = Math.floor(Date.now()/1000);
+        const nowEphochSec = Math.floor(Date.now());
         client.write(JSON.stringify({cmd:'SET_TIME',ts:nowEphochSec}) + '\n')
       },
     );

@@ -214,7 +214,7 @@ void loop() {
   
   if (firstConnection) { // will record only after the first connection
     unsigned long minutor = millis();
-    if (minutor - lastMinuteMs >= 600UL ) {
+    if (minutor - lastMinuteMs >= 60000UL ) {
       lastMinuteMs = nowMs;
       addToArray(lightLm,audioDb,vibMms); // I  want to call this every minute
     }
