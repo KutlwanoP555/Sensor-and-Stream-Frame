@@ -31,6 +31,7 @@ export default function Connection({
     toggleConnection,
     setNetworkMode,
     setStreamMode,
+    clearSensorHistory,
   } = useConnection();
 
   return (
@@ -103,7 +104,11 @@ export default function Connection({
       <View style={styles.screenMargin} >
       <Button
       title='Go to GraphandLive'
-      onPress={() => {setStreamMode('memory');navigation.navigate('GraphandLive')}}
+      onPress={() => {
+        clearSensorHistory();
+        setStreamMode('memory');
+        navigation.navigate('GraphandLive');
+      }}
     />
 
     </View>

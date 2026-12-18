@@ -39,6 +39,7 @@ interface ConnectionContextValue {
   toggleConnection: () => void;
   setNetworkMode: (mode: NetworkMode) => void;
   setStreamMode: (mode: StreamMode) => void;
+  clearSensorHistory: () => void;
 }
 
 const ConnectionContext = createContext<ConnectionContextValue | null>(null);
@@ -222,13 +223,13 @@ const [vibrationHistory, setVibrationHistory] = useState<SensorSample[]>([]);
       }
 
       if (audioBatch.length) {
-        setAudioHistory([ ...audioBatch]);
+        setAudioHistory(previous => [...previous,...audioBatch]);
       }
       if (lightBatch.length) {
-        setLightHistory([...lightBatch]);
+        setLightHistory(previous => [...previous, ...lightBatch]);
       }
       if (vibrationBatch.length) {
-        setVibrationHistory([...vibrationBatch]);
+        setVibrationHistory(previous => [...previous, ...vibrationBatch]);
       }
       
     });
@@ -263,6 +264,13 @@ const [vibrationHistory, setVibrationHistory] = useState<SensorSample[]>([]);
     sendCommand({cmd: 'STREAM_MODE', mode});
   };
 
+  const clearSensorHistory = () => {
+    setAudioHistory([]);
+    setLightHistory([]);
+    setVibrationHistory([]);
+    sampleCountRef.current = 0;
+  };
+
   return (
     <ConnectionContext.Provider
       value={{
@@ -279,6 +287,7 @@ const [vibrationHistory, setVibrationHistory] = useState<SensorSample[]>([]);
         toggleConnection,
         setNetworkMode,
         setStreamMode,
+        clearSensorHistory,
         audioHistory,
         lightHistory,
         vibrationHistory,

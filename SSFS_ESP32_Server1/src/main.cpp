@@ -358,7 +358,7 @@ const TelemetryRecord& getRamRecordAt(size_t i) {
   return ramBuffer[actualIdx];
 }
 
-void sendRamHistoryToClient() {
+void sendRamHistoryToClient() { // this erases info for some reason
   if (!activeClient || !activeClient.connected()) {
     return;
   }
