@@ -1,0 +1,20 @@
+{
+	"folders": [
+		{
+			"path": "../../SSFS_ESP32_Server1"
+		},
+		{
+			"path": ".."
+		},
+		{
+			"path": "../../Mock_TCP"
+		},
+		{
+			"path": "../../node_modules"
+		}
+	],
+	"settings": {
+		"stm32cube-ide-clangd.path": "cube",
+		"java.compile.nullAnalysis.mode": "disabled"
+	}
+}

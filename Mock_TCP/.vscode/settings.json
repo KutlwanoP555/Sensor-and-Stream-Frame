@@ -1,0 +1,9 @@
+{
+  "java.project.referencedLibraries": [
+    {
+      "include": "lib/jmdns-3.6.5.jar",
+      "javadoc": "lib/jmdns-3.6.5-javadoc.jar"
+    },
+    "lib/slf4j-api-2.0.7.jar"
+  ]
+}

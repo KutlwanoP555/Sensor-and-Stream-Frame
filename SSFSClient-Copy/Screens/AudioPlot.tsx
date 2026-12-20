@@ -1,4 +1,4 @@
-import {useNavigation, type NavigationProp, type ParamListBase} from '@react-navigation/native';
+
 import { SafeAreaView, StyleSheet, Text, View } from 'react-native';
 import { SensorGiftedChart } from '../Sparkline';
 import { useConnection } from './ConnectionContext';

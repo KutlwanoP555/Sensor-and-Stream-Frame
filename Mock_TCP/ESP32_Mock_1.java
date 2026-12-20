@@ -4,33 +4,41 @@ import java.net.*;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.Random;
+import javax.jmdns.JmDNS;
+import javax.jmdns.ServiceInfo;
 /**
  * ESP32_Mock_1
  */
 public class ESP32_Mock_1 {
+    private static final String MDNS_NAME = "TestRig_ssfs";
+    private static final String MDNS_SERVICE_TYPE = "_ssfs._tcp.local.";
+    private static final int TCP_PORT = 8080;
+
     public static void main(String[] args) throws Exception {
-    
-    //creating a server socket with port 8080
-    ServerSocket serverSocket = new ServerSocket(8080);
-    System.out.println("Server running and waiting for client connection...");
+        try (JmDNS mdns = JmDNS.create(MDNS_NAME);
+             ServerSocket serverSocket = new ServerSocket(TCP_PORT)) {
+            mdns.registerService(ServiceInfo.create(
+                MDNS_SERVICE_TYPE, MDNS_NAME, TCP_PORT, ""));
+            System.out.println("mDNS advertising " + MDNS_NAME + " as "
+                + MDNS_SERVICE_TYPE + " on port " + TCP_PORT);
+            System.out.println("Server running and waiting for client connection...");
 
-    // accepting incoming connection
-    Socket clientSocket = serverSocket.accept();
-    System.out.println("Client connected");
+            while (true) {
+                try (Socket clientSocket = serverSocket.accept();
+                     PrintWriter out = new PrintWriter(clientSocket.getOutputStream(), true)) {
+                    System.out.println("Client connected");
 
-    // Setup input and output streams for communication with the client
-    PrintWriter out = new PrintWriter(clientSocket.getOutputStream(),true);
-    
-    while(!out.checkError()){
-        ESP32_Mock_1.jsonwrite();
-        out.println(Files.readString(Paths.get("mock_data.json")));
-        System.out.println("[>] Sent message");
-        Thread.sleep(100);
-    }
+                    while (!out.checkError()) {
+                        ESP32_Mock_1.jsonwrite();
+                        out.println(Files.readString(Paths.get("mock_data.json")));
+                        System.out.println("[>] Sent message");
+                        Thread.sleep(100);
+                    }
 
-    System.out.println("[-] Client disconnected.");
-        clientSocket.close();
-        serverSocket.close();
+                    System.out.println("[-] Client disconnected.");
+                }
+            }
+        }
     }
 
     private static void jsonwrite() {

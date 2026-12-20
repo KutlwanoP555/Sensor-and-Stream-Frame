@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Button,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -12,7 +13,7 @@ import {
   type ParamListBase,
 } from '@react-navigation/native';
 import {useConnection} from './ConnectionContext';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import {SafeAreaView} from 'react-native-safe-area-context';
 
 export default function Connection({
   navigation,
@@ -26,6 +27,8 @@ export default function Connection({
     setPort,
     netMode,
     isConnected,
+    isConnecting,
+    preferencesReady,
     connectionError,
     discoverDevice,
     toggleConnection,
@@ -36,83 +39,94 @@ export default function Connection({
 
   return (
     <SafeAreaView style={styles.container}>
-      <Text style={styles.title}>SSFS Connection</Text>
+      <ScrollView contentContainerStyle={styles.content}>
+        <Text style={styles.title}>SSFS Connection</Text>
 
-      <View style={styles.connectionBox}>
-        <View style={styles.inputRow}>
-          <View style={styles.hostIp}>
-            <Text style={styles.label}>Host IP</Text>
-            <TextInput
-              style={styles.input}
-              value={ip}
-              onChangeText={setIp}
-              autoCapitalize="none"
-              keyboardType="url"
-              placeholder="192.168.1.100"
-              placeholderTextColor="#94A3B8"
+        <View style={styles.connectionBox}>
+          <View style={styles.inputRow}>
+            <View style={styles.hostIp}>
+              <Text style={styles.label}>
+                {netMode === 'LAN' ? 'LAN host IP' : 'WAN relay host'}
+              </Text>
+              <TextInput
+                style={styles.input}
+                value={ip}
+                onChangeText={setIp}
+                editable={preferencesReady}
+                autoCapitalize="none"
+                keyboardType="url"
+                placeholder={netMode === 'LAN' ? '192.168.1.100' : 'relay host IP'}
+                placeholderTextColor="#94A3B8"
+              />
+            </View>
+            <View style={styles.port}>
+              <Text style={styles.label}>Port</Text>
+              <TextInput
+                style={styles.input}
+                value={port}
+                onChangeText={setPort}
+                editable={preferencesReady}
+                keyboardType="number-pad"
+              />
+            </View>
+          </View>
+
+          <View style={styles.toggleRow}>
+            <Text style={styles.label}>Network Mode</Text>
+            <View style={styles.pillContainer}>
+              {(['LAN', 'WAN'] as const).map(mode => (
+                <TouchableOpacity
+                  key={mode}
+                  style={[
+                    styles.pillSegment,
+                    netMode === mode && styles.pillSegmentActive,
+                  ]}
+                  onPress={() => setNetworkMode(mode)}
+                  disabled={!preferencesReady}>
+                  <Text style={styles.pillText}>{mode}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+
+          <View style={styles.buttonLayout}>
+            <Button
+              title={isConnecting ? 'Cancel' : isConnected ? 'Disconnect' : 'Connect'}
+              onPress={toggleConnection}
+              disabled={!preferencesReady}
+            />
+            <Button
+              title="Search LAN"
+              onPress={discoverDevice}
+              disabled={!preferencesReady}
             />
           </View>
-          <View style={styles.port}>
-            <Text style={styles.label}>Port</Text>
-            <TextInput
-              style={styles.input}
-              value={port}
-              onChangeText={setPort}
-              keyboardType="number-pad"
-            />
-          </View>
+
+          <Text style={styles.status}>
+            {isConnected ? 'Connected to device' : 'Not connected'}
+          </Text>
+          {connectionError ? (
+            <Text style={styles.error}>{connectionError}</Text>
+          ) : null}
         </View>
 
-        <View style={styles.toggleRow}>
-          <Text style={styles.label}>Network Mode</Text>
-          <View style={styles.pillContainer}>
-            {(['LAN', 'WAN'] as const).map(mode => (
-              <TouchableOpacity
-                key={mode}
-                style={[
-                  styles.pillSegment,
-                  netMode === mode && styles.pillSegmentActive,
-                ]}
-                onPress={() => setNetworkMode(mode)}>
-                <Text style={styles.pillText}>{mode}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-
-        <View style={styles.buttonLayout}>
+        <View style={styles.screenMargin}>
           <Button
-            title={isConnected ? 'Disconnect' : 'Connect'}
-            onPress={toggleConnection}
+            title="Go to Live Dashboard"
+            onPress={() => navigation.navigate('Live')}
           />
-          <Button title="Search" onPress={discoverDevice} />
         </View>
-
-        <Text style={styles.status}>
-          {isConnected ? 'Connected to device' : 'Not connected'}
-        </Text>
-        {connectionError ? (
-          <Text style={styles.error}>{connectionError}</Text>
-        ) : null}
-      </View>
-    <View style={styles.screenMargin}>
-      <Button
-        title="Go to Live Dashboard"
-        onPress={() => navigation.navigate('Live')}
-      />
-      </View>
-      <View style={styles.screenMargin} >
-      <Button
-      title='Go to GraphandLive'
-      onPress={() => {
-        clearSensorHistory();
-        setStreamMode('memory');
-        navigation.navigate('GraphandLive');
-      }}
-    />
-
-    </View>
-    
+        <View style={styles.screenMargin}>
+          <Button
+            title="Go to GraphandLive"
+            onPress={() => {
+              clearSensorHistory();
+              setStreamMode('memory');
+              navigation.navigate('GraphandLive');
+            }}
+          />
+        </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -120,8 +134,11 @@ export default function Connection({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    alignItems: 'center',
     backgroundColor: '#192748',
+  },
+  content: {
+    alignItems: 'center',
+    paddingBottom: 24,
   },
   title: {
     color: '#b9c3c5',

@@ -1,12 +1,19 @@
 #include <Arduino.h>
 #include <WiFi.h>
-#include <WebServer.h>
 #include <math.h>
 #include <ESPmDNS.h>
 #include <ArduinoJson.h>
-#include <LittleFS.h>
+#include <Preferences.h>
 #include <time.h>
+#include "esp_eap_client.h"
 
+#define EAP_SSID "eduroam"
+#define EAP_IDENTITY ""
+#define EAP_USERNAME "mnkste007@wf.uct.ac.za"
+#define EAP_PASSWORD "16Charectorsistoolong@:/"
+
+#define SSID "KVX15"
+#define personal "Kutlwano"
 
 const uint8_t GPIO0 = 0; // --
 const uint8_t GPIO2 = 2;
@@ -31,38 +38,49 @@ const uint8_t GPIO33 = 33;
 const uint8_t ADC_LIGHT = 34;
 const uint8_t ADC_VIBRATION = 35;
 
-const char* SSID = "KVX15";
-const char* PASS = "Kutlwano";
 const uint16_t TCP_PORT = 8080;
+
+// Outbound TCP Relay (ESP32 -> Relay)
+const char* RELAY_HOST = "192.168.43.69";
+const uint16_t RELAY_PORT = 8084;
+constexpr unsigned long WAN_RETRY_INTERVAL_MS = 5000UL;
+
 WiFiServer tcpServer(TCP_PORT);
 WiFiClient activeClient;
+WiFiClient wanClient;
+
+Preferences ssfsPreferences;
+bool preferencesReady = false;
 unsigned long lastWiFiAttemptMs = 0;
+unsigned long lastWanAttemptMs = 0;
 bool wifiWasConnected = false;
 unsigned long lastTelemetryMs = 0;
 unsigned long lastHistoryMs = 0;
+unsigned long statusLedToggleMs = 0;
+unsigned long ramIndicatorOffMs = 0;
+unsigned long minuteIndicatorOffMs = 0;
+bool statusLedOn = false;
 int sampleRateHz = 2;
 
-String rxline = "";
-String netMode = "LAN";
-String streamMode ="live"; // memory or live
-
+String lanRxLine = "";
+String wanRxLine = "";
+String netMode = "WAN";
+String streamMode = "live"; // "memory" or "live"
 
 constexpr int ADC_MAX = 4095;
 constexpr float V_REF = 3.3f;
 
 constexpr int samplesize = 10;
-
 float AudioMinute[samplesize];
 float LightMinute[samplesize];
 float VibrationMinute[samplesize];
 int tracker = 0;
 
-float lightLm = 0UL;
-float audioDb = 0UL;
-float vibMms = 0UL;
+float lightLm = 0.0f;
+float audioDb = 0.0f;
+float vibMms = 0.0f;
 unsigned long lastMinuteMs = 0;
 bool firstConnection = false;
-
 
 //---------------------------------------------
 struct TelemetryRecord {
@@ -72,18 +90,20 @@ struct TelemetryRecord {
   float vibMms;
 };
 
-constexpr size_t RAM_BUFFER_SIZE = 1008; // e.g., last 120 records in SRAM
+constexpr size_t RAM_BUFFER_SIZE = 1008;
 TelemetryRecord ramBuffer[RAM_BUFFER_SIZE];
 size_t ramWriteIdx = 0;
 size_t ramCount = 0;
 //------------------------------------------------
 
-
-// put function declarations here:
 void mDNSSet();
 void connectToWiFi();
+void ensureRelayConnected(unsigned long nowMs);
+bool hasActiveTelemetryTarget();
+void sendLineToTarget(const String& line);
+void updateIndicatorPins(unsigned long nowMs);
 void handleCommand(const String& payload);
-void listenToClient();
+void pollClientStream(WiFiClient& client, String& rxBuffer, const char* sourceTag);
 void testReciepts();
 void resetModes();
 void recordTelemetryToRam(float lightLm, float audioDb, float vibMms);
@@ -92,23 +112,31 @@ void sendRamHistoryToClient();
 void addToArray(float light_lm, float audio, float vibrate);
 void AverageTen();
 
-
 void setup() {
-  // put your setup code here, to run once:
-  pinMode(GPIO2,OUTPUT);  digitalWrite(GPIO2, LOW);
-
-  pinMode(GPIO0,OUTPUT);  digitalWrite(GPIO0, LOW);
-  pinMode(GPIO4,OUTPUT);  digitalWrite(GPIO4, LOW);
-
-  pinMode(GPIO12,OUTPUT);  digitalWrite(GPIO12, LOW);
-  pinMode(GPIO14,OUTPUT);  digitalWrite(GPIO14, LOW);
-
-  pinMode(GPIO5,OUTPUT);  digitalWrite(GPIO5, LOW); // check every 10 minutes
-  pinMode(GPIO16,OUTPUT);  digitalWrite(GPIO16, LOW); // check every minute
-
-  
+  pinMode(GPIO2, OUTPUT);  digitalWrite(GPIO2, LOW);
+  pinMode(GPIO0, OUTPUT);  digitalWrite(GPIO0, LOW);
+  pinMode(GPIO4, OUTPUT);  digitalWrite(GPIO4, LOW);
+  pinMode(GPIO12, OUTPUT); digitalWrite(GPIO12, LOW);
+  pinMode(GPIO14, OUTPUT); digitalWrite(GPIO14, LOW);
+  pinMode(GPIO5, OUTPUT);  digitalWrite(GPIO5, LOW);
+  pinMode(GPIO16, OUTPUT); digitalWrite(GPIO16, LOW);
+  netMode = "WAN";
   Serial.begin(115200);
   delay(1000);
+  
+  preferencesReady = ssfsPreferences.begin("ssfs", false);
+  if (preferencesReady) {
+    String savedMode = ssfsPreferences.getString("net_mode", "WAN");
+    if (savedMode == "WAN") {
+      netMode = "WAN";
+    } else if (savedMode == "LAN") {
+      Serial.println("[INFO] Ignoring saved LAN mode; using preferred WAN mode.");
+    } else {
+      Serial.println("[WARN] Invalid saved network mode; using WAN.");
+    }
+  } else {
+    Serial.println("[WARN] Could not open NVS preferences; network mode will not persist.");
+  }
 
   connectToWiFi();
 
@@ -116,67 +144,84 @@ void setup() {
   tcpServer.setNoDelay(true);
   Serial.printf("[TCP] TCP server listening on port %u\n", TCP_PORT);
 
-  // ADC set up
   analogReadResolution(12);
   analogSetPinAttenuation(ADC_LIGHT, ADC_11db);
   analogSetPinAttenuation(ADC_AUDIO, ADC_11db);
   analogSetPinAttenuation(ADC_VIBRATION, ADC_11db);
-
 }
 
 void loop() {
+  unsigned long nowMs = millis();
+
   if (WiFi.status() == WL_CONNECTED) {
     if (!wifiWasConnected) {
       wifiWasConnected = true;
       Serial.println("\n[WIFI] Connected!");
       Serial.print("[WIFI] ESP32 IP Address: ");
       Serial.println(WiFi.localIP());
+      Serial.println(netMode);
+      //ensureRelayConnected(nowMs);
       mDNSSet();
-      
     }
   } else {
     if (wifiWasConnected) {
       MDNS.end();
       wifiWasConnected = false;
     }
-    if (millis() - lastWiFiAttemptMs >= 10000UL) {
+    if (wanClient.connected()) {
+      wanClient.stop();
+    }
+    if (nowMs - lastWiFiAttemptMs >= 10000UL) {
       connectToWiFi();
     }
   }
 
+  // LAN inbound client
   if (!activeClient || !activeClient.connected()) {
     WiFiClient incoming = tcpServer.accept();
     if (incoming) {
       activeClient = incoming;
       activeClient.setNoDelay(true);
-      Serial.print("[+] Client connected: ");
+      Serial.print("[+] LAN client connected: ");
       Serial.println(activeClient.remoteIP());
       if (!firstConnection) {
         firstConnection = true;
-        lastMinuteMs = millis();
+        lastMinuteMs = nowMs;
       }
     }
   }
 
-  if (WiFi.status() == WL_CONNECTED && (!activeClient || !activeClient.connected())) {
-    digitalWrite(GPIO2, HIGH);
-    delay(500);
-    digitalWrite(GPIO2, LOW);
-    delay(500);
-  }
-
   if (activeClient && activeClient.connected()) {
-    listenToClient();
-    firstConnection = true;
-    digitalWrite(GPIO2, HIGH);
+    pollClientStream(activeClient, lanRxLine, "LAN");
   }
-  testReciepts();
 
-  unsigned long nowMs = millis();
-  
+  // WAN outbound relay client
+  if (netMode == "WAN") {
+    ensureRelayConnected(nowMs);
+    if (wanClient && wanClient.connected()) {
+      pollClientStream(wanClient, wanRxLine, "WAN");
+    }
+  } else if (wanClient && wanClient.connected()) {
+    wanClient.stop();
+    Serial.println("[WAN] Switched to LAN; closed relay socket.");
+  }
+
+  const bool hasTarget = hasActiveTelemetryTarget();
+  if (WiFi.status() == WL_CONNECTED && !hasTarget) {
+    if (nowMs - statusLedToggleMs >= 500UL) {
+      statusLedToggleMs = nowMs;
+      statusLedOn = !statusLedOn;
+      digitalWrite(GPIO2, statusLedOn ? HIGH : LOW);
+    }
+  } else {
+    statusLedOn = hasTarget;
+    digitalWrite(GPIO2, statusLedOn ? HIGH : LOW);
+  }
+
+  testReciepts();
+  updateIndicatorPins(nowMs);
 
   if (streamMode == "live") {
-    
     unsigned long intervalMs = 1000UL / (sampleRateHz > 0 ? sampleRateHz : 2);
 
     if (nowMs - lastTelemetryMs >= intervalMs) {
@@ -190,7 +235,7 @@ void loop() {
       snprintf(
         jsonLine,
         sizeof(jsonLine),
-        "{\"node\":\"Node-01\",\"ts\":%lu,\"light_lm\":%.1f,\"audio\":%.1f,\"vibrate\":%.2f,\"room_state\":\"Occupied / Quiet Study\",\"net_mode\":\"%s\"}",
+        "{\"ts\":%lu,\"light_lm\":%.1f,\"audio_db\":%.1f,\"vib_mm\":%.2f,\"room_state\":\"unknown\",\"net_mode\":\"%s\"}",
         nowMs / 1000UL,
         lightLm,
         audioDb,
@@ -198,59 +243,106 @@ void loop() {
         netMode.c_str()
       );
 
-      if (activeClient && activeClient.connected()) {
-        activeClient.println(jsonLine); // send to sell phone every half second
+      if (hasTarget) {
+        sendLineToTarget(String(jsonLine));
         Serial.print("[>] Sent: ");
         Serial.println(jsonLine);
-        
       }
     }
   } else if (streamMode == "memory") {
-
     sendRamHistoryToClient();
     streamMode = "live";
-    
   }
-  
-  if (firstConnection) { // will record only after the first connection
-    unsigned long minutor = millis();
-    if (minutor - lastMinuteMs >= 60000UL ) {
+
+  if (firstConnection) {
+    if (nowMs - lastMinuteMs >= 60000UL) {
       lastMinuteMs = nowMs;
-      addToArray(lightLm,audioDb,vibMms); // I  want to call this every minute
+      addToArray(lightLm, audioDb, vibMms);
     }
- }
+  }
+}
+void ensureRelayConnected(unsigned long nowMs) {
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.printf("[WAN] Skip: WiFi status=%d\n", WiFi.status());
+    return;
+  }
+  if (wanClient && wanClient.connected()) {
+    return;
+  }
+  if (nowMs - lastWanAttemptMs < WAN_RETRY_INTERVAL_MS) {
+    return;
+  }
+
+  lastWanAttemptMs = nowMs;
+  wanClient.stop();
+
+  Serial.printf("[WAN] mode=%s IP=%s GW=%s -> %s:%u\n",
+                netMode.c_str(),
+                WiFi.localIP().toString().c_str(),
+                WiFi.gatewayIP().toString().c_str(),
+                RELAY_HOST,
+                RELAY_PORT);
+
+  if (wanClient.connect(RELAY_HOST, RELAY_PORT, 3000)) {
+    wanClient.setNoDelay(true);
+    Serial.println("[WAN] Relay connected.");
+    if (!firstConnection) {
+      firstConnection = true;
+      lastMinuteMs = nowMs;
+    }
+  } else {
+    Serial.println("[WAN] Relay connect failed.");
+  }
 }
 
-
-
-//--------------------------------------------------------------------------------------------
-// put function definitions here:
-void listenToClient(){
-while (activeClient.available() > 0) {
-      int raw = activeClient.read();
-      if(raw < 0){break;}
-          
-      char payload = static_cast<char>(raw);
-      if (payload == '\n'){
-        rxline.trim();
-        if (rxline.length() > 0) {
-        Serial.print("[<] Received: ");
-        Serial.println(rxline);
-        handleCommand(rxline); //
-      }
-
-      rxline = "";
-      } else if (payload !='\r'){
-        rxline += payload;
-      }
-
-      }
+bool hasActiveTelemetryTarget() {
+  if (netMode == "WAN") {
+    return wanClient && wanClient.connected();
+  }
+  return activeClient && activeClient.connected();
 }
 
-void handleCommand(const String& payload){
+void sendLineToTarget(const String& line) {
+  if (netMode == "WAN") {
+    if (wanClient && wanClient.connected()) {
+      wanClient.println(line);
+    }
+  } else {
+    if (activeClient && activeClient.connected()) {
+      activeClient.println(line);
+    }
+  }
+}
+
+void pollClientStream(WiFiClient& client, String& rxBuffer, const char* sourceTag) {
+  constexpr size_t MAX_RX_LEN = 512;
+  while (client.available() > 0) {
+    int raw = client.read();
+    if (raw < 0) {
+      break;
+    }
+
+    char ch = static_cast<char>(raw);
+    if (ch == '\n') {
+      rxBuffer.trim();
+      if (rxBuffer.length() > 0) {
+        Serial.printf("[<] (%s) Received: %s\n", sourceTag, rxBuffer.c_str());
+        handleCommand(rxBuffer);
+      }
+      rxBuffer = "";
+    } else if (ch != '\r') {
+      if (rxBuffer.length() < MAX_RX_LEN) {
+        rxBuffer += ch;
+      } else {
+        rxBuffer = "";
+      }
+    }
+  }
+}
+
+void handleCommand(const String& payload) {
   JsonDocument doc;
   DeserializationError error = deserializeJson(doc, payload);
-
 
   if (error) {
     Serial.print("[!] Invalid JSON packet: ");
@@ -269,9 +361,22 @@ void handleCommand(const String& payload){
     mode.toUpperCase();
     if (mode == "LAN" || mode == "WAN") {
       netMode = mode;
-      Serial.println("[OK] Updated netMode -> " + netMode);
+      if (mode == "WAN") {
+        lastWanAttemptMs = millis() - WAN_RETRY_INTERVAL_MS;
+        ensureRelayConnected(millis());
+      } else if (wanClient && wanClient.connected()) {
+        wanClient.stop();
+        wanRxLine = "";
+        Serial.println("[LAN] Mode command received; closed relay socket.");
+      }
+      if (preferencesReady && ssfsPreferences.putString("net_mode", netMode) > 0) {
+        Serial.println("[OK] Updated and saved netMode -> " + netMode);
+      } else {
+        Serial.println("[WARN] Updated netMode but could not save it to NVS.");
+      }
     }
-  } else if (strcmp(cmd, "STREAM_MODE") == 0 && doc["mode"].is<const char*>()) {
+  } else if ((strcmp(cmd, "STREAM") == 0 || strcmp(cmd, "STREAM_MODE") == 0) &&
+             doc["mode"].is<const char*>()) {
     String sMode = String(doc["mode"].as<const char*>());
     sMode.trim();
     sMode.toLowerCase();
@@ -279,77 +384,82 @@ void handleCommand(const String& payload){
       streamMode = sMode;
       Serial.println("[OK] Updated streamMode -> " + streamMode);
     }
-  }else if(strcmp(cmd, "SET_TIME")==0 && doc["ts"].is<long>()){
+  } else if (strcmp(cmd, "SET_TIME") == 0 && doc["ts"].is<long>()) {
     struct timeval tv;
-    tv.tv_sec = doc["ts"].as<long>(); // Unix epoch seconds from phone
+    tv.tv_sec = doc["ts"].as<long>();
     tv.tv_usec = 0;
     settimeofday(&tv, nullptr);
-    Serial.printf("[OK] Clock synced to epoch: %lld\n", tv.tv_sec);
+    Serial.printf("[OK] Clock synced to epoch: %lld\n", (long long)tv.tv_sec);
   }
-
 }
 
 void connectToWiFi() {
   WiFi.mode(WIFI_STA);
-  WiFi.begin(SSID, PASS);
+  WiFi.begin(SSID, personal);
   lastWiFiAttemptMs = millis();
 
   Serial.print("[WIFI] Connecting to ");
-  Serial.print(SSID);
+  Serial.println(SSID);
 }
 
-void mDNSSet(){
-  if (!MDNS.begin("TestRig_ssfs")){ // each device will have its own name based on its location
+void mDNSSet() {
+  if (!MDNS.begin("TestRig_ssfs")) {
     Serial.println("Error starting mDNS");
     return;
   }
-
-  else{
-    MDNS.setInstanceName("TestRig_ssfs");
-    MDNS.addService("ssfs","tcp",8080);
-  }
-
+  MDNS.setInstanceName("TestRig_ssfs");
+  MDNS.addService("ssfs", "tcp", TCP_PORT);
 }
 
-void testReciepts(){
-    if(streamMode == "live"){
-      digitalWrite(GPIO0, HIGH);
-      digitalWrite(GPIO4, LOW);
-    }else{
-      digitalWrite(GPIO4, HIGH);
-      digitalWrite(GPIO0, LOW);
-    }
-
-    if(netMode == "LAN"){
-      digitalWrite(GPIO12, HIGH);
-      digitalWrite(GPIO14, LOW);
-    }else{
-      digitalWrite(GPIO14, HIGH);
-      digitalWrite(GPIO12, LOW);
-    }
-
+void testReciepts() {
+  if (streamMode == "live") {
+    digitalWrite(GPIO0, HIGH);
+    digitalWrite(GPIO4, LOW);
+  } else {
+    digitalWrite(GPIO4, HIGH);
+    digitalWrite(GPIO0, LOW);
   }
 
-void resetModes(){
-      netMode = "LAN";
-      streamMode = "live";
-    }
+  if (netMode == "LAN") {
+    digitalWrite(GPIO12, HIGH);
+    digitalWrite(GPIO14, LOW);
+  } else {
+    digitalWrite(GPIO14, HIGH);
+    digitalWrite(GPIO12, LOW);
+  }
+}
 
+void updateIndicatorPins(unsigned long nowMs) {
+  if (ramIndicatorOffMs != 0 &&
+      static_cast<int32_t>(nowMs - ramIndicatorOffMs) >= 0) {
+    digitalWrite(GPIO5, LOW);
+    ramIndicatorOffMs = 0;
+  }
+  if (minuteIndicatorOffMs != 0 &&
+      static_cast<int32_t>(nowMs - minuteIndicatorOffMs) >= 0) {
+    digitalWrite(GPIO16, LOW);
+    minuteIndicatorOffMs = 0;
+  }
+}
 
-void recordTelemetryToRam(float lightLm, float audioDb, float vibMms) {
+void resetModes() {
+  netMode = "WAN";
+  streamMode = "live";
+}
+
+void recordTelemetryToRam(float lightLmVal, float audioDbVal, float vibMmsVal) {
   TelemetryRecord& rec = ramBuffer[ramWriteIdx];
   rec.ts = time(nullptr);
-  rec.lightLm = lightLm;
-  rec.audioDb = audioDb;
-  rec.vibMms = vibMms;
+  rec.lightLm = lightLmVal;
+  rec.audioDb = audioDbVal;
+  rec.vibMms = vibMmsVal;
 
   ramWriteIdx = (ramWriteIdx + 1) % RAM_BUFFER_SIZE;
   if (ramCount < RAM_BUFFER_SIZE) {
     ramCount++;
   }
-  digitalWrite(GPIO5,HIGH);
-  delay(1000);
-  digitalWrite(GPIO5,LOW);
+  digitalWrite(GPIO5, HIGH);
+  ramIndicatorOffMs = millis() + 1000UL;
 }
 
 const TelemetryRecord& getRamRecordAt(size_t i) {
@@ -358,8 +468,8 @@ const TelemetryRecord& getRamRecordAt(size_t i) {
   return ramBuffer[actualIdx];
 }
 
-void sendRamHistoryToClient() { // this erases info for some reason
-  if (!activeClient || !activeClient.connected()) {
+void sendRamHistoryToClient() {
+  if (!hasActiveTelemetryTarget()) {
     return;
   }
 
@@ -370,20 +480,20 @@ void sendRamHistoryToClient() { // this erases info for some reason
     snprintf(
         line,
         sizeof(line),
-        "{\"ts\":%lu,\"light_lm\":%.1f,\"audio\":%.1f,\"vibrate\":%.2f}",
+        "{\"ts\":%lu,\"light_lm\":%.1f,\"audio_db\":%.1f,\"vib_mm\":%.2f,\"room_state\":\"unknown\",\"net_mode\":\"%s\"}",
         rec.ts,
         rec.lightLm,
         rec.audioDb,
-        rec.vibMms);
+        rec.vibMms,
+        netMode.c_str());
 
-    activeClient.println(line);
+    sendLineToTarget(String(line));
   }
 
-  activeClient.println("HISTORY_COMPLETE");
+  sendLineToTarget("HISTORY_COMPLETE");
 }
 
-void addToArray(float light_lm, float audio, float vibrate){
-  // this should be call every minute
+void addToArray(float light_lm, float audio, float vibrate) {
   AudioMinute[tracker] = audio;
   LightMinute[tracker] = light_lm;
   VibrationMinute[tracker] = vibrate;
@@ -394,12 +504,11 @@ void addToArray(float light_lm, float audio, float vibrate){
     tracker = 0;
   }
 
-  digitalWrite(GPIO16,HIGH);
-  delay(1000);
-  digitalWrite(GPIO16,LOW);
+  digitalWrite(GPIO16, HIGH);
+  minuteIndicatorOffMs = millis() + 1000UL;
 }
 
-void AverageTen(){
+void AverageTen() {
   float AudioSum = 0.0f;
   float LightSum = 0.0f;
   float VibrationSum = 0.0f;
@@ -408,5 +517,5 @@ void AverageTen(){
     LightSum += LightMinute[i];
     VibrationSum += VibrationMinute[i];
   }
-  recordTelemetryToRam(LightSum/samplesize, AudioSum/samplesize, VibrationSum/samplesize);
+  recordTelemetryToRam(LightSum / samplesize, AudioSum / samplesize, VibrationSum / samplesize);
 }

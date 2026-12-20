@@ -6,20 +6,26 @@ import React, {
   useState,
   type ReactNode,
 } from 'react';
-import Tcpsocket from 'react-native-tcp-socket';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import Zeroconf from 'react-native-zeroconf';
-
+import { SSFSClient, type ConnectionProfiles as TransportProfiles } from '../supporting/SSFSClientPrev';
+import type { TransportHandlers } from '../supporting/TransportClient';
+import type { NetMode, StreamMode } from '../supporting/ssfsProtocol';
 
 const zeroconf = new Zeroconf();
+const SETTINGS_KEY = '@ssfs/connection-settings';
 
-type NetworkMode = 'LAN' | 'WAN';
-type StreamMode = 'live' | 'memory';
+type NetworkMode = NetMode;
+type EndpointProfile = { host: string; port: string };
+type SavedProfiles = Record<NetworkMode, EndpointProfile>;
 
 interface TelemetryData {
   ts: number;
   audio: number;
   light_lm: number;
   vibrate: number;
+  room_state?: string;
+  net_mode?: NetworkMode;
 }
 
 interface ConnectionContextValue {
@@ -30,6 +36,8 @@ interface ConnectionContextValue {
   netMode: NetworkMode;
   streamMode: StreamMode;
   isConnected: boolean;
+  isConnecting: boolean;
+  preferencesReady: boolean;
   connectionError: string;
   telemetry: TelemetryData;
   audioHistory: SensorSample[];
@@ -51,43 +59,87 @@ type SensorSample = {
   labelTextStyle?: { color: string; width: number };
 };
 
+const DEFAULT_PROFILES: SavedProfiles = {
+  LAN: { host: 'waiting', port: '8080' },
+  WAN: { host: '', port: '8081' },
+};
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function parseSavedProfile(value: unknown, fallback: EndpointProfile): EndpointProfile {
+  if (!isRecord(value) || typeof value.host !== 'string') {
+    return { ...fallback };
+  }
+
+  const port = String(value.port ?? fallback.port);
+  const parsedPort = Number(port);
+  if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
+    return { ...fallback };
+  }
+
+  return { host: value.host, port };
+}
+
+function toTransportProfiles(profiles: SavedProfiles): TransportProfiles {
+  return {
+    LAN: { host: profiles.LAN.host, port: Number(profiles.LAN.port) },
+    WAN: { host: profiles.WAN.host, port: Number(profiles.WAN.port) },
+  };
+}
+
+function getValidEndpoint(profile: EndpointProfile) {
+  const host = profile.host.trim();
+  const port = Number(profile.port);
+  if (!host || host === 'waiting' ||
+      !Number.isInteger(port) || port < 1 || port > 65535) {
+    return null;
+  }
+  return { host, port };
+}
 
 export function parseTelemetryPayload(payload: string): TelemetryData {
   const parsed: unknown = JSON.parse(payload);
-
-  if (typeof parsed !== 'object' || parsed === null) {
+  if (!isRecord(parsed)) {
     throw new Error('Telemetry payload must be a JSON object');
   }
 
-  const data = parsed as Record<string, unknown>;
   const values = [
-    data.ts,
-    data.audio ?? data.audio_db,
-    data.light_lm,
-    data.vibrate ?? data.vib_mms,
-  ].map(Number);
-
-  
+    parsed.ts,
+    parsed.audio_db ?? parsed.audio,
+    parsed.light_lm,
+    parsed.vib_mm ?? parsed.vib_mms ?? parsed.vibrate,
+  ].map(value => {
+    if (typeof value !== 'number' && typeof value !== 'string') {
+      return Number.NaN;
+    }
+    return Number(value);
+  });
 
   if (values.some(value => !Number.isFinite(value))) {
     throw new Error('Telemetry payload is missing valid sensor values');
   }
 
-      return {
-      ts: values[0],
-      audio: values[1],
-      light_lm: values[2],
-      vibrate: values[3],
-    };
+  return {
+    ts: values[0],
+    audio: values[1],
+    light_lm: values[2],
+    vibrate: values[3],
+    ...(typeof parsed.room_state === 'string' ? { room_state: parsed.room_state } : {}),
+    ...(parsed.net_mode === 'LAN' || parsed.net_mode === 'WAN'
+      ? { net_mode: parsed.net_mode }
+      : {}),
+  };
 }
 
-export function ConnectionProvider({children}: {children: ReactNode}) {
-  const [ip, setIp] = useState('waiting');
-  const [port, setPort] = useState('8080');
+export function ConnectionProvider({ children }: { children: ReactNode }) {
+  const [profiles, setProfiles] = useState<SavedProfiles>(DEFAULT_PROFILES);
   const [netMode, setNetModeState] = useState<NetworkMode>('LAN');
   const [streamMode, setStreamModeState] = useState<StreamMode>('live');
   const [isConnected, setIsConnected] = useState(false);
+  const [isConnecting, setIsConnecting] = useState(false);
+  const [preferencesReady, setPreferencesReady] = useState(false);
   const [connectionError, setConnectionError] = useState('');
   const [telemetry, setTelemetry] = useState<TelemetryData>({
     ts: 0,
@@ -95,27 +147,169 @@ export function ConnectionProvider({children}: {children: ReactNode}) {
     light_lm: 0,
     vibrate: 0,
   });
-  const socketRef = useRef<Tcpsocket.Socket | null>(null);
-  const receiveBufferRef = useRef('');
+  const clientRef = useRef<SSFSClient | null>(null);
+  if (!clientRef.current) {
+    clientRef.current = new SSFSClient(toTransportProfiles(DEFAULT_PROFILES));
+  }
   const sampleCountRef = useRef(0);
   const streamModeRef = useRef<StreamMode>(streamMode);
-
+  const generationRef = useRef(0);
   const [audioHistory, setAudioHistory] = useState<SensorSample[]>([]);
-const [lightHistory, setLightHistory] = useState<SensorSample[]>([]);
-const [vibrationHistory, setVibrationHistory] = useState<SensorSample[]>([]);
+  const [lightHistory, setLightHistory] = useState<SensorSample[]>([]);
+  const [vibrationHistory, setVibrationHistory] = useState<SensorSample[]>([]);
 
   useEffect(() => {
+    let cancelled = false;
+
+    const loadSettings = async () => {
+      try {
+        const saved = await AsyncStorage.getItem(SETTINGS_KEY);
+        if (saved && !cancelled) {
+          const value: unknown = JSON.parse(saved);
+          if (isRecord(value)) {
+            const storedProfiles = isRecord(value.profiles) ? value.profiles : {};
+            const loadedProfiles: SavedProfiles = {
+              LAN: parseSavedProfile(storedProfiles.LAN, DEFAULT_PROFILES.LAN),
+              WAN: parseSavedProfile(storedProfiles.WAN, DEFAULT_PROFILES.WAN),
+            };
+            const loadedMode: NetworkMode =
+              value.netMode === 'WAN' ? 'WAN' : 'LAN';
+            setProfiles(loadedProfiles);
+            setNetModeState(loadedMode);
+            const client = clientRef.current;
+            if (client) {
+              client.setEndpoint('LAN', {
+                host: loadedProfiles.LAN.host,
+                port: Number(loadedProfiles.LAN.port),
+              });
+              client.setEndpoint('WAN', {
+                host: loadedProfiles.WAN.host,
+                port: Number(loadedProfiles.WAN.port),
+              });
+              client.switchMode(loadedMode);
+            }
+          }
+        }
+      } catch (error) {
+        console.error('Unable to load saved connection settings:', error);
+        if (!cancelled) {
+          setConnectionError('Unable to load saved connection settings.');
+        }
+      } finally {
+        if (!cancelled) {
+          setPreferencesReady(true);
+        }
+      }
+    };
+
+    loadSettings();
     return () => {
+      cancelled = true;
+      generationRef.current += 1;
       zeroconf.stop();
       zeroconf.removeAllListeners();
-      socketRef.current?.destroy();
+      clientRef.current?.disconnect();
     };
   }, []);
 
-  const sendCommand = (payload: object) => {
-    if (isConnected && socketRef.current) {
-      socketRef.current.write(`${JSON.stringify(payload)}\n`);
+  useEffect(() => {
+    if (!preferencesReady) {
+      return;
     }
+
+    AsyncStorage.setItem(
+      SETTINGS_KEY,
+      JSON.stringify({ profiles, netMode }),
+    ).catch(error => {
+      console.error('Unable to save connection settings:', error);
+      setConnectionError('Unable to save connection settings.');
+    });
+  }, [netMode, preferencesReady, profiles]);
+
+  const createTransportHandlers = (generation: number): TransportHandlers => ({
+    onConnect: () => {
+      if (generation !== generationRef.current) {
+        return;
+      }
+      setIsConnecting(false);
+      setIsConnected(true);
+      setConnectionError('');
+      clientRef.current?.sendCommand({
+        cmd: 'STREAM',
+        mode: streamModeRef.current,
+      });
+      clientRef.current?.sendCommand({
+        cmd: 'SET_TIME',
+        ts: Math.floor(Date.now() / 1000),
+      });
+    },
+    onTelemetry: (_packet, rawLine) => {
+      if (generation !== generationRef.current) {
+        return;
+      }
+      const parsed = parseTelemetryPayload(rawLine);
+      setTelemetry(parsed);
+      const timestamp = new Date(parsed.ts * 1000);
+      const sampleNumber = ++sampleCountRef.current;
+      const labelProps: Pick<SensorSample, 'label' | 'labelTextStyle'> =
+        sampleNumber % 48 === 0
+          ? {
+              label: timestamp.toLocaleDateString('en', {
+                day: '2-digit',
+                month: 'short',
+              }),
+              labelTextStyle: { color: 'lightgray', width: 60 },
+            }
+          : {};
+      const date = timestamp.toISOString();
+      if (streamModeRef.current === 'memory') {
+        setAudioHistory(previous => [
+          ...previous,
+          { value: parsed.audio, date, ...labelProps },
+        ]);
+        setLightHistory(previous => [
+          ...previous,
+          { value: parsed.light_lm, date, ...labelProps },
+        ]);
+        setVibrationHistory(previous => [
+          ...previous,
+          { value: parsed.vibrate, date, ...labelProps },
+        ]);
+      }
+    },
+    onParseError: (rawLine, error) => {
+      if (generation !== generationRef.current) {
+        return;
+      }
+      if (rawLine.trim() === 'HISTORY_COMPLETE') {
+        streamModeRef.current = 'live';
+        setStreamModeState('live');
+        return;
+      }
+      console.error('Error parsing server data:', error, rawLine);
+    },
+    onError: error => {
+      if (generation !== generationRef.current) {
+        return;
+      }
+      setIsConnecting(false);
+      setIsConnected(false);
+      setConnectionError(`Socket error: ${error.message}`);
+    },
+    onClose: () => {
+      if (generation !== generationRef.current) {
+        return;
+      }
+      setIsConnecting(false);
+      setIsConnected(false);
+    },
+  });
+
+  const updateCurrentProfile = (field: 'host' | 'port', value: string) => {
+    setProfiles(previous => ({
+      ...previous,
+      [netMode]: { ...previous[netMode], [field]: value },
+    }));
   };
 
   const discoverDevice = () => {
@@ -129,10 +323,12 @@ const [vibrationHistory, setVibrationHistory] = useState<SensorSample[]>([]);
       );
 
       if (ipv4) {
-        setIp(ipv4);
-        setPort(String(service.port));
+        setProfiles(previous => ({
+          ...previous,
+          LAN: { host: ipv4, port: String(service.port) },
+        }));
         if (service.name.startsWith('TestRig')) {
-          zeroconf.stop(); // stops once it finds the test rig, should remove when dealing with multiple devices
+          zeroconf.stop();
         }
       }
     });
@@ -143,125 +339,91 @@ const [vibrationHistory, setVibrationHistory] = useState<SensorSample[]>([]);
       console.error('mDNS scan error:', error);
     });
 
-    zeroconf.scan('ssfs', 'tcp', 'local.'); // looking for advertising devices
+    zeroconf.scan('ssfs', 'tcp', 'local.');
   };
 
-  const toggleConnection = () => { // when connect button is pressed
-    if (isConnected && socketRef.current) {
-      socketRef.current.destroy();
-      socketRef.current = null;
-      receiveBufferRef.current = '';
+  const toggleConnection = () => {
+    const client = clientRef.current;
+    if (!client) {
+      setConnectionError('Connection client is unavailable.');
+      return;
+    }
+
+    if (isConnected || isConnecting) {
+      generationRef.current += 1;
+      client.disconnect();
       setIsConnected(false);
+      setIsConnecting(false);
       setConnectionError('');
       return;
     }
 
-    const parsedPort = Number(port);
-    if (!ip.trim() || ip === 'waiting' || !Number.isInteger(parsedPort) ||
-      parsedPort < 1 || parsedPort > 65535) {
-      setConnectionError('Enter a valid host IP and port.');
+    if (!preferencesReady) {
+      setConnectionError('Connection settings are still loading.');
+      return;
+    }
+
+    const endpoint = getValidEndpoint(profiles[netMode]);
+    if (!endpoint) {
+      setConnectionError('Enter a valid host and port for this network profile.');
       return;
     }
 
     setConnectionError('');
-    receiveBufferRef.current = '';
-    const client = Tcpsocket.createConnection(
-      {host: ip.trim(), port: parsedPort},
-      () => {
-        setIsConnected(true);
-        client.write(JSON.stringify({cmd: 'SET_MODE', mode: netMode})+'\n');
-        client.write(JSON.stringify({cmd: 'STREAM_MODE', mode: streamMode})+'\n');
-        const nowEphochSec = Math.floor(Date.now());
-        client.write(JSON.stringify({cmd:'SET_TIME',ts:nowEphochSec}) + '\n')
-      },
-    );
-
-    client.on('data', data => {
-      receiveBufferRef.current += data.toString();
-      const lines = receiveBufferRef.current.split('\n');
-      receiveBufferRef.current = lines.pop() ?? '';
-      const audioBatch: SensorSample[] = [];
-      const lightBatch: SensorSample[] = [];
-      const vibrationBatch: SensorSample[] = [];
-
-      for (const line of lines) {
-        const payload = line.trim();
-        if (!payload) {
-          continue;
-        }
-
-        if (payload === 'HISTORY_COMPLETE') {
-          streamModeRef.current = 'live';
-          setStreamModeState('live');
-          continue;
-        }
-
-        try {
-          const parsed = parseTelemetryPayload(payload);
-          setTelemetry(parsed);
-          const timestamp = new Date(parsed.ts * 1000);
-          const sampleNumber = ++sampleCountRef.current;
-          const labelProps: Pick<SensorSample, 'label' | 'labelTextStyle'> =
-            sampleNumber % 48 === 0
-              ? {
-                  label: timestamp.toLocaleDateString('en', {
-                    day: '2-digit',
-                    month: 'short',
-                  }),
-                  labelTextStyle: { color: 'lightgray', width: 60 },
-                }
-              : {};
-          const date = timestamp.toISOString();
-          if (streamModeRef.current === 'memory') {
-            audioBatch.push({ value: parsed.audio, date, ...labelProps });
-            lightBatch.push({ value: parsed.light_lm, date, ...labelProps });
-            vibrationBatch.push({ value: parsed.vibrate, date, ...labelProps });
-          }
-        } catch (error) {
-          console.error('Error parsing server data:', error);
-        }
-      }
-
-      if (audioBatch.length) {
-        setAudioHistory(previous => [...previous,...audioBatch]);
-      }
-      if (lightBatch.length) {
-        setLightHistory(previous => [...previous, ...lightBatch]);
-      }
-      if (vibrationBatch.length) {
-        setVibrationHistory(previous => [...previous, ...vibrationBatch]);
-      }
-      
-    });
-
-    client.on('error', error => {
-      setConnectionError(`Socket error: ${error.message}`);
-      setIsConnected(false);
-      if (socketRef.current === client) {
-        socketRef.current = null;
-      }
-    });
-
-    client.on('close', () => {
-      receiveBufferRef.current = '';
-      setIsConnected(false);
-      if (socketRef.current === client) {
-        socketRef.current = null;
-      }
-    });
-
-    socketRef.current = client;
+    sampleCountRef.current = 0;
+    client.setEndpoint(netMode, endpoint);
+    const generation = ++generationRef.current;
+    setIsConnecting(true);
+    try {
+      client.connect(createTransportHandlers(generation));
+    } catch (error) {
+      setIsConnecting(false);
+      setConnectionError(`Unable to connect: ${String(error)}`);
+      console.error('Socket connection failed:', error);
+    }
   };
 
   const setNetworkMode = (mode: NetworkMode) => {
+    if (mode === netMode) {
+      return;
+    }
+
+    const wasActive = isConnected || isConnecting;
     setNetModeState(mode);
-    sendCommand({cmd: 'SET_MODE', mode});
+    const client = clientRef.current;
+    if (!client) {
+      return;
+    }
+
+    if (!wasActive) {
+      client.switchMode(mode);
+      return;
+    }
+
+    const endpoint = getValidEndpoint(profiles[mode]);
+    if (!endpoint) {
+      generationRef.current += 1;
+      client.disconnect();
+      client.switchMode(mode);
+      setIsConnected(false);
+      setIsConnecting(false);
+      setConnectionError('Enter a valid host and port for this network profile.');
+      return;
+    }
+
+    client.setEndpoint(mode, endpoint);
+    const generation = ++generationRef.current;
+    setIsConnecting(true);
+    setConnectionError('');
+    client.switchMode(mode, createTransportHandlers(generation), true);
   };
 
   const setStreamMode = (mode: StreamMode) => {
     streamModeRef.current = mode;
     setStreamModeState(mode);
-    sendCommand({cmd: 'STREAM_MODE', mode});
+    if (isConnected) {
+      clientRef.current?.sendCommand({ cmd: 'STREAM', mode });
+    }
   };
 
   const clearSensorHistory = () => {
@@ -271,16 +433,20 @@ const [vibrationHistory, setVibrationHistory] = useState<SensorSample[]>([]);
     sampleCountRef.current = 0;
   };
 
+  const currentProfile = profiles[netMode];
+
   return (
     <ConnectionContext.Provider
       value={{
-        ip,
-        setIp,
-        port,
-        setPort,
+        ip: currentProfile.host,
+        setIp: value => updateCurrentProfile('host', value),
+        port: currentProfile.port,
+        setPort: value => updateCurrentProfile('port', value),
         netMode,
         streamMode,
         isConnected,
+        isConnecting,
+        preferencesReady,
         connectionError,
         telemetry,
         discoverDevice,
@@ -291,7 +457,6 @@ const [vibrationHistory, setVibrationHistory] = useState<SensorSample[]>([]);
         audioHistory,
         lightHistory,
         vibrationHistory,
-        
       }}>
       {children}
     </ConnectionContext.Provider>
