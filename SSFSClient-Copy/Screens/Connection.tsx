@@ -1,4 +1,5 @@
 import React from 'react';
+import { useState } from 'react';
 import {
   Button,
   ScrollView,
@@ -14,6 +15,8 @@ import {
 } from '@react-navigation/native';
 import {useConnection} from './ConnectionContext';
 import {SafeAreaView} from 'react-native-safe-area-context';
+import { SelectList } from 'react-native-dropdown-select-list';
+
 
 export default function Connection({
   navigation,
@@ -34,7 +37,10 @@ export default function Connection({
     toggleConnection,
     setNetworkMode,
     setStreamMode,
+    requestDeviceList,
+    selectDeviceFromList,
     clearSensorHistory,
+    deviceList,
   } = useConnection();
 
   return (
@@ -110,21 +116,55 @@ export default function Connection({
           ) : null}
         </View>
 
-        <View style={styles.screenMargin}>
-          <Button
-            title="Go to Live Dashboard"
-            onPress={() => navigation.navigate('Live')}
+        <View style={styles.connectionBox}>
+          <View style={styles.deviceListHeader}>
+            <Text style={styles.label}>Available devices</Text>
+            <Button
+              title="Refresh"
+              onPress={requestDeviceList}
+              disabled={netMode !== 'WAN' || !isConnected}
+            />
+          </View>
+          {deviceList.length === 0 ? (
+            <Text style={styles.deviceListHint}>
+              {netMode !== 'WAN'
+                ? 'Select WAN mode to discover relay devices.'
+                : !isConnected
+                  ? 'Connect to the relay to load registered devices.'
+                  : 'No registered devices received. Ensure an ESP32 is connected, then refresh.'}
+            </Text>
+          ) : null}
+          <SelectList
+            setSelected={(name: string) => selectDeviceFromList(name)}
+            data={deviceList}
+            placeholder="Select a device"
+            searchPlaceholder="Search devices"
+            notFoundText="No matching devices"
+            maxHeight={240}
+            boxStyles={styles.deviceSelect}
+            inputStyles={styles.deviceSelectText}
+            dropdownStyles={styles.deviceDropdown}
+            dropdownItemStyles={styles.deviceDropdownItem}
+            dropdownTextStyles={styles.deviceDropdownText}
           />
         </View>
-        <View style={styles.screenMargin}>
+
+
+        <View style={[styles.buttonLayout, {justifyContent: 'space-between'}]}>
+
           <Button
-            title="Go to GraphandLive"
+            title="Go to Live Dash"
+            onPress={() => navigation.navigate('Live')}
+          />
+          <Button
+            title="Go to Graph Dash"
             onPress={() => {
               clearSensorHistory();
               setStreamMode('memory');
               navigation.navigate('GraphandLive');
             }}
           />
+
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -175,6 +215,43 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     borderRadius: 5,
     height: 42,
+  },
+  deviceSelect: {
+    backgroundColor: '#1E293B',
+    borderColor: '#475569',
+    borderRadius: 8,
+    minHeight: 46,
+    alignItems: 'center',
+  },
+  deviceListHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  deviceListHint: {
+    color: '#94A3B8',
+    fontSize: 13,
+    marginBottom: 10,
+  },
+  deviceSelectText: {
+    color: '#F8FAFC',
+    fontSize: 15,
+  },
+  deviceDropdown: {
+    backgroundColor: '#0F172A',
+    borderColor: '#334155',
+    borderRadius: 8,
+    marginTop: 6,
+  },
+  deviceDropdownItem: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#334155',
+    paddingVertical: 10,
+  },
+  deviceDropdownText: {
+    color: '#E2E8F0',
+    fontSize: 15,
   },
   toggleRow: {
     marginTop: 24,

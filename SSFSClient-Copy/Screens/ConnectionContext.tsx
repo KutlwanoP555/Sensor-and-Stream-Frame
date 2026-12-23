@@ -12,6 +12,7 @@ import { SSFSClient, type ConnectionProfiles as TransportProfiles } from '../sup
 import type { TransportHandlers } from '../supporting/TransportClient';
 import type { NetMode, StreamMode } from '../supporting/ssfsProtocol';
 
+
 const zeroconf = new Zeroconf();
 const SETTINGS_KEY = '@ssfs/connection-settings';
 
@@ -27,12 +28,20 @@ interface TelemetryData {
   room_state?: string;
   net_mode?: NetworkMode;
 }
+type deviceID = {
+  name: string;
+  IP: string;
+  Port: number;
+}
 
 interface ConnectionContextValue {
   ip: string;
   setIp: (ip: string) => void;
   port: string;
   setPort: (port: string) => void;
+  devicesInNetwork: deviceID[];
+  deviceList: string[];
+  setDeviceInNetwork: (devices: deviceID[] | ((previous: deviceID[]) => deviceID[])) => void;
   netMode: NetworkMode;
   streamMode: StreamMode;
   isConnected: boolean;
@@ -42,8 +51,10 @@ interface ConnectionContextValue {
   telemetry: TelemetryData;
   audioHistory: SensorSample[];
   lightHistory: SensorSample[];
-  vibrationHistory: SensorSample[];
+  vibrationHistory: SensorSample[]
   discoverDevice: () => void;
+  requestDeviceList: () => void;
+  selectDeviceFromList: (name: string) => void;
   toggleConnection: () => void;
   setNetworkMode: (mode: NetworkMode) => void;
   setStreamMode: (mode: StreamMode) => void;
@@ -61,11 +72,42 @@ type SensorSample = {
 
 const DEFAULT_PROFILES: SavedProfiles = {
   LAN: { host: 'waiting', port: '8080' },
-  WAN: { host: '', port: '8081' },
+  WAN: { host: '', port: '8083' },
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
+}
+
+function parseDeviceIdPayload(payload: unknown): deviceID | null {
+  if (!isRecord(payload)) {
+    return null;
+  }
+
+  const fields = Object.fromEntries(
+    Object.entries(payload).map(([key, value]) => [key.toLowerCase(), value]),
+  );
+  const name = fields.name;
+  const ip = fields.lanip ?? fields.lan_ip ?? fields.ip;
+  const portValue = fields.lanport ?? fields.lan_port ?? fields.port;
+  const port =
+    typeof portValue === 'number' || typeof portValue === 'string'
+      ? Number(portValue)
+      : Number.NaN;
+
+  if (
+    typeof name !== 'string' ||
+    !name.trim() ||
+    typeof ip !== 'string' ||
+    !ip.trim() ||
+    !Number.isInteger(port) ||
+    port < 1 ||
+    port > 65535
+  ) {
+    return null;
+  }
+
+  return { name: name.trim(), IP: ip.trim(), Port: port };
 }
 
 function parseSavedProfile(value: unknown, fallback: EndpointProfile): EndpointProfile {
@@ -157,6 +199,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
   const [audioHistory, setAudioHistory] = useState<SensorSample[]>([]);
   const [lightHistory, setLightHistory] = useState<SensorSample[]>([]);
   const [vibrationHistory, setVibrationHistory] = useState<SensorSample[]>([]);
+  const [devicesInNetwork, setDeviceInNetwork] = useState<deviceID[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -168,9 +211,16 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
           const value: unknown = JSON.parse(saved);
           if (isRecord(value)) {
             const storedProfiles = isRecord(value.profiles) ? value.profiles : {};
+            const savedWanProfile = parseSavedProfile(
+              storedProfiles.WAN,
+              DEFAULT_PROFILES.WAN,
+            );
             const loadedProfiles: SavedProfiles = {
               LAN: parseSavedProfile(storedProfiles.LAN, DEFAULT_PROFILES.LAN),
-              WAN: parseSavedProfile(storedProfiles.WAN, DEFAULT_PROFILES.WAN),
+              WAN:
+                savedWanProfile.port === '8081'
+                  ? { ...savedWanProfile, port: DEFAULT_PROFILES.WAN.port }
+                  : savedWanProfile,
             };
             const loadedMode: NetworkMode =
               value.netMode === 'WAN' ? 'WAN' : 'LAN';
@@ -242,11 +292,32 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         cmd: 'SET_TIME',
         ts: Math.floor(Date.now() / 1000),
       });
+      if (netMode === 'WAN') {
+        setDeviceInNetwork([]);
+        clientRef.current?.sendCommand({ cmd: 'requestList' });
+      }
     },
     onTelemetry: (_packet, rawLine) => {
       if (generation !== generationRef.current) {
         return;
       }
+      const payload: unknown = JSON.parse(rawLine);
+      const device = parseDeviceIdPayload(payload);
+      if (device) {
+        setDeviceInNetwork(previous => [
+          ...previous.filter(existing => existing.name !== device.name),
+          device,
+        ]);
+        return;
+      }
+      if (
+        isRecord(payload) &&
+        (payload.type === 'node_list_complete' ||
+          payload.type === 'sensor_server_ip')
+      ) {
+        return;
+      }
+
       const parsed = parseTelemetryPayload(rawLine);
       setTelemetry(parsed);
       const timestamp = new Date(parsed.ts * 1000);
@@ -310,6 +381,57 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       ...previous,
       [netMode]: { ...previous[netMode], [field]: value },
     }));
+  };
+
+  const requestDeviceList = () => {
+    if (netMode !== 'WAN') {
+      setConnectionError('Switch to WAN mode to request relay devices.');
+      return;
+    }
+    if (!isConnected) {
+      setConnectionError('Connect to the WAN relay before requesting devices.');
+      return;
+    }
+
+    const client = clientRef.current;
+    if (!client) {
+      setConnectionError('Connection client is unavailable.');
+      return;
+    }
+
+    setDeviceInNetwork([]);
+    setConnectionError('');
+    client.sendCommand({ cmd: 'requestList' });
+  };
+
+  const selectDeviceFromList = (name: string) => {
+    const selectedDevice = devicesInNetwork.find(
+      device => String(device.name) === name,
+    );
+    if (!selectedDevice) {
+      setConnectionError(`Could not find device "${name}" in the network list.`);
+      return;
+    }
+
+    const host = String(selectedDevice.IP).trim();
+    const port = Number(selectedDevice.Port);
+    if (
+      !host ||
+      host === 'undefined' ||
+      !Number.isInteger(port) ||
+      port < 1 ||
+      port > 65535
+    ) {
+      setConnectionError(`Device "${name}" has an invalid LAN endpoint.`);
+      return;
+    }
+
+    setProfiles(previous => ({
+      ...previous,
+      LAN: { host, port: String(port) },
+    }));
+    clientRef.current?.setEndpoint('LAN', { host, port });
+    setConnectionError('');
   };
 
   const discoverDevice = () => {
@@ -434,6 +556,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
   };
 
   const currentProfile = profiles[netMode];
+  const deviceList = devicesInNetwork.map(device => String(device.name));
 
   return (
     <ConnectionContext.Provider
@@ -450,6 +573,8 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         connectionError,
         telemetry,
         discoverDevice,
+        requestDeviceList,
+        selectDeviceFromList,
         toggleConnection,
         setNetworkMode,
         setStreamMode,
@@ -457,6 +582,9 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         audioHistory,
         lightHistory,
         vibrationHistory,
+        devicesInNetwork,
+        setDeviceInNetwork,
+        deviceList,
       }}>
       {children}
     </ConnectionContext.Provider>

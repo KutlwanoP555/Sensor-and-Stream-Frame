@@ -19,7 +19,7 @@ export default function Live({
 }: {
   navigation: NavigationProp<ParamListBase>;
 }) {
-  const {telemetry, setStreamMode, isConnected} = useConnection();
+  const {telemetry, setStreamMode, isConnected, clearSensorHistory} = useConnection();
 
   return (
     <SafeAreaView style={styles.container}>
@@ -92,8 +92,9 @@ export default function Live({
         <Button
           title="Go to Memory"
           onPress={() => {
+            clearSensorHistory();
             setStreamMode('memory');
-            navigation.navigate('Memory');
+            navigation.navigate('GraphandLive');
           }}
         />
       </View>

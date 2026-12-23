@@ -19,7 +19,8 @@ export interface TelemetryPacket {
 export type ControlCommand =
   | { cmd: 'SET_MODE'; mode: NetMode }
   | { cmd: 'STREAM'; mode: StreamMode }
-  | { cmd: 'SET_TIME'; ts: number };
+  | { cmd: 'SET_TIME'; ts: number }
+  | { cmd: 'requestList' };
 
 export function encodeCommand(command: ControlCommand): string {
   return JSON.stringify(command) + '\n';

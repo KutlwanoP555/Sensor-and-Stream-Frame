@@ -4,6 +4,7 @@
 #include <ESPmDNS.h>
 #include <ArduinoJson.h>
 #include <Preferences.h>
+#include <string.h>
 #include <time.h>
 #include "esp_eap_client.h"
 
@@ -12,8 +13,7 @@
 #define EAP_USERNAME "mnkste007@wf.uct.ac.za"
 #define EAP_PASSWORD "16Charectorsistoolong@:/"
 
-#define SSID "KVX15"
-#define personal "Kutlwano"
+#define DeviceName "TestRig_ssfs"
 
 const uint8_t GPIO0 = 0; // --
 const uint8_t GPIO2 = 2;
@@ -106,11 +106,13 @@ void handleCommand(const String& payload);
 void pollClientStream(WiFiClient& client, String& rxBuffer, const char* sourceTag);
 void testReciepts();
 void resetModes();
+void configureEduroam();
 void recordTelemetryToRam(float lightLm, float audioDb, float vibMms);
 const TelemetryRecord& getRamRecordAt(size_t i);
 void sendRamHistoryToClient();
 void addToArray(float light_lm, float audio, float vibrate);
 void AverageTen();
+void SendIDdata();
 
 void setup() {
   pinMode(GPIO2, OUTPUT);  digitalWrite(GPIO2, LOW);
@@ -137,7 +139,7 @@ void setup() {
   } else {
     Serial.println("[WARN] Could not open NVS preferences; network mode will not persist.");
   }
-
+  configureEduroam();
   connectToWiFi();
 
   tcpServer.begin();
@@ -162,6 +164,7 @@ void loop() {
       Serial.println(netMode);
       //ensureRelayConnected(nowMs);
       mDNSSet();
+      resetModes();
     }
   } else {
     if (wifiWasConnected) {
@@ -235,12 +238,11 @@ void loop() {
       snprintf(
         jsonLine,
         sizeof(jsonLine),
-        "{\"ts\":%lu,\"light_lm\":%.1f,\"audio_db\":%.1f,\"vib_mm\":%.2f,\"room_state\":\"unknown\",\"net_mode\":\"%s\"}",
+        "{\"ts\":%lu,\"light_lm\":%.1f,\"audio_db\":%.1f,\"vib_mm\":%.2f,\"room_state\":\"unknown\"}",
         nowMs / 1000UL,
         lightLm,
         audioDb,
-        vibMms,
-        netMode.c_str()
+        vibMms
       );
 
       if (hasTarget) {
@@ -286,6 +288,7 @@ void ensureRelayConnected(unsigned long nowMs) {
   if (wanClient.connect(RELAY_HOST, RELAY_PORT, 3000)) {
     wanClient.setNoDelay(true);
     Serial.println("[WAN] Relay connected.");
+    SendIDdata();
     if (!firstConnection) {
       firstConnection = true;
       lastMinuteMs = nowMs;
@@ -393,21 +396,42 @@ void handleCommand(const String& payload) {
   }
 }
 
+void configureEduroam() {
+  /* WiFi.disconnect(true);
+  WiFi.mode(WIFI_STA);
+
+  const char* identity = EAP_IDENTITY[0] == '\0' ? EAP_USERNAME : EAP_IDENTITY;
+  esp_eap_client_set_identity(
+    reinterpret_cast<const unsigned char*>(identity),
+    static_cast<int>(strlen(identity))
+  );
+  esp_eap_client_set_username(
+    reinterpret_cast<const unsigned char*>(EAP_USERNAME),
+    static_cast<int>(strlen(EAP_USERNAME))
+  );
+  esp_eap_client_set_password(
+    reinterpret_cast<const unsigned char*>(EAP_PASSWORD),
+    static_cast<int>(strlen(EAP_PASSWORD))
+  );
+  esp_wifi_sta_enterprise_enable(); */
+}
+
 void connectToWiFi() {
   WiFi.mode(WIFI_STA);
-  WiFi.begin(SSID, personal);
   lastWiFiAttemptMs = millis();
 
-  Serial.print("[WIFI] Connecting to ");
-  Serial.println(SSID);
+
+  /* WiFi.begin(EAP_SSID); */
+  WiFi.begin("KVX15", "Kutlwano");
+  Serial.printf("[WIFI] Connecting to %s with enterprise authentication.\n", EAP_SSID);
 }
 
 void mDNSSet() {
-  if (!MDNS.begin("TestRig_ssfs")) {
+  if (!MDNS.begin(DeviceName)) {
     Serial.println("Error starting mDNS");
     return;
   }
-  MDNS.setInstanceName("TestRig_ssfs");
+  MDNS.setInstanceName(DeviceName);
   MDNS.addService("ssfs", "tcp", TCP_PORT);
 }
 
@@ -518,4 +542,32 @@ void AverageTen() {
     VibrationSum += VibrationMinute[i];
   }
   recordTelemetryToRam(LightSum / samplesize, AudioSum / samplesize, VibrationSum / samplesize);
+}
+
+void SendIDdata(){
+  /* This sends the name, IP and port of the server device as a JSON packet to the WAN relay for storage
+  and advertisement  */
+  if (WiFi.status() != WL_CONNECTED || !wanClient.connected()) {
+    Serial.println("[ID] Cannot send: Wi-Fi or WAN relay is disconnected.");
+    return;
+  }
+
+  char ID[128];
+  String ip = WiFi.localIP().toString();
+  int written = snprintf(
+      ID,
+      sizeof(ID),
+      "{\"name\":\"%s\",\"LANip\":\"%s\",\"LANport\":%u}",
+      DeviceName,
+      ip.c_str(),
+      static_cast<unsigned>(TCP_PORT)
+    );
+
+  if (written < 0 || written >= sizeof(ID)) {
+    Serial.println("[ID] JSON did not fit in the buffer.");
+    return;
+  }
+
+  wanClient.println(ID);
+  Serial.println("[ID] Details sent to Realy server");
 }

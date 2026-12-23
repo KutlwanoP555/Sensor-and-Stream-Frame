@@ -41,7 +41,7 @@ const {isConnected,telemetry,vibrationHistory,lightHistory,audioHistory} = useCo
 
                 <View style={styles.card}>
                     <Text style={styles.Graphtitle}> Light Trend</Text>
-                    <SensorGiftedChart values={lightHistory} color='#ffff'/>
+                    <SensorGiftedChart values={lightHistory} color='#ffff' startFillColor="white"/>
                 </View>
 
                 <View style={styles.displayBox}>
@@ -57,7 +57,7 @@ const {isConnected,telemetry,vibrationHistory,lightHistory,audioHistory} = useCo
 
                 <View style={styles.card}>
                     <Text style={styles.Graphtitle}> Audio Trend</Text>
-                    <SensorGiftedChart values={audioHistory} color='#047b02'/>
+                    <SensorGiftedChart values={audioHistory} color='green' startFillColor="green"/>
                 </View>
 
                 <View style={styles.displayBox}>
@@ -73,7 +73,7 @@ const {isConnected,telemetry,vibrationHistory,lightHistory,audioHistory} = useCo
 
                 <View style={styles.card}>
                     <Text style={styles.Graphtitle}> Audio Trend</Text>
-                    <SensorGiftedChart values={vibrationHistory} color='#023c7b'/>
+                    <SensorGiftedChart values={vibrationHistory} color='blue' startFillColor="blue"/>
                 </View>
 
                 <View style={styles.bottonView}>
