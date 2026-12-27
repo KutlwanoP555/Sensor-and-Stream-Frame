@@ -82,6 +82,26 @@ float vibMms = 0.0f;
 unsigned long lastMinuteMs = 0;
 bool firstConnection = false;
 
+
+// Light sensor (70k LDR top, 1k pull-down bottom, 3.3V Vcc)
+constexpr float LDR_VCC_MV = 3300.0f;
+constexpr float LDR_R_PULLDOWN = 1000.0f;   // 1k ohm pull-down resistor
+constexpr float LDR_LUX_AT_10K = 10.0f;     // Typical calibration baseline (adjust once tested)
+constexpr float LDR_GAMMA = 0.7f;           // Typical LDR log-log slope (0.6 - 0.8)
+constexpr float SHIELD_APERTURE_M2 = 0.0005f; // Example: 2.2cm x 2.2cm shield opening in m^2
+
+
+// Audio sensor (Olimex BB-MIC-MAX4466 powered at 3.3V -> GPIO 32)
+constexpr unsigned long AUDIO_SAMPLE_WINDOW_MS = 50; // 50 ms = captures down to 20 Hz
+constexpr float AUDIO_VREF_MV = 10.0f;               // Reference mVrms (tune during calibration)
+constexpr float AUDIO_CAL_OFFSET_DB = 45.0f;         // Baseline dB offset (tune with phone SPL app)
+constexpr float AUDIO_NOISE_FLOOR_MV = 2.0f;         // Suppress tiny ADC jitter in quiet rooms
+
+// Vibration sensor (Piezo disc with 1M bleed + 1k series resistor -> GPIO 35)
+constexpr unsigned long VIB_SAMPLE_WINDOW_MS = 50; // 50 ms sampling window
+constexpr float VIB_NOISE_FLOOR_MV = 15.0f;        // Ignore tiny resting ADC noise
+constexpr float VIB_MV_TO_MMS = 0.015f;            // Calibration scale (tune on floor)
+
 //---------------------------------------------
 struct TelemetryRecord {
   unsigned long ts;
@@ -113,6 +133,9 @@ void sendRamHistoryToClient();
 void addToArray(float light_lm, float audio, float vibrate);
 void AverageTen();
 void SendIDdata();
+float readlightLms();
+float readAudioDbs();
+float readVibration();
 
 void setup() {
   pinMode(GPIO2, OUTPUT);  digitalWrite(GPIO2, LOW);
@@ -193,7 +216,7 @@ void loop() {
       }
     }
   }
-
+  
   if (activeClient && activeClient.connected()) {
     pollClientStream(activeClient, lanRxLine, "LAN");
   }
@@ -224,15 +247,15 @@ void loop() {
   testReciepts();
   updateIndicatorPins(nowMs);
 
+
   if (streamMode == "live") {
     unsigned long intervalMs = 1000UL / (sampleRateHz > 0 ? sampleRateHz : 2);
 
     if (nowMs - lastTelemetryMs >= intervalMs) {
       lastTelemetryMs = nowMs;
-      float tSec = nowMs / 1000.0f;
-      lightLm = analogReadMilliVolts(ADC_LIGHT);
-      audioDb = 50.0f + 14.0f * fabsf(sinf(tSec * 1.2f));
-      vibMms = 0.18f + (((int)tSec % 6 == 0) ? 1.10f : 0.02f);
+      lightLm = readlightLms();
+      audioDb = readAudioDbs();
+      vibMms = readVibration();
 
       char jsonLine[220];
       snprintf(
@@ -570,4 +593,100 @@ void SendIDdata(){
 
   wanClient.println(ID);
   Serial.println("[ID] Details sent to Realy server");
+}
+
+
+float readlightLms(){
+  // Average a few samples to smooth ADC noise
+  uint32_t sumMv = 0;
+  constexpr int SAMPLES = 8;
+  for (int i = 0; i < SAMPLES; i++) {
+    sumMv += analogReadMilliVolts(ADC_LIGHT);
+  }
+  float vMv = sumMv / (float)SAMPLES;
+
+  // Guard against divide-by-zero in pitch dark / deadband
+  if (vMv <= 10.0f) {
+    return 0.0f;
+  }
+  if (vMv >= LDR_VCC_MV - 10.0f) {
+    vMv = LDR_VCC_MV - 10.0f;
+  }
+
+  // 1. Calculate LDR resistance
+  float rLdr = LDR_R_PULLDOWN * ((LDR_VCC_MV - vMv) / vMv);
+
+  // 2. Estimate Lux using standard power-law model: Lux = 10 * (10k / R_ldr)^(1/gamma)
+  float lux = LDR_LUX_AT_10K * powf(10000.0f / rLdr, 1.0f / LDR_GAMMA);
+
+  // 3. Convert Lux (lm/m^2) to Lumens using your directional shield aperture area
+  float lumens = lux * SHIELD_APERTURE_M2;
+  return lumens;
+}
+
+float readAudioDbs(){
+unsigned long startMs = millis();
+
+  // First pass: collect samples over the 50 ms window
+  constexpr int MAX_SAMPLES = 256;
+  static float samplesMv[MAX_SAMPLES];
+  int count = 0;
+  float sumMv = 0.0f;
+
+  while ((millis() - startMs < AUDIO_SAMPLE_WINDOW_MS) && (count < MAX_SAMPLES)) {
+    float vMv = (float)analogReadMilliVolts(ADC_AUDIO);
+    samplesMv[count++] = vMv;
+    sumMv += vMv;
+  }
+
+  if (count == 0) {
+    return 0.0f;
+  }
+
+  // Dynamic DC bias (~1650 mV at 3.3V VCC)
+  float meanMv = sumMv / count;
+
+  // Second pass: compute AC RMS voltage in mV
+  float sumSq = 0.0f;
+  for (int i = 0; i < count; i++) {
+    float acMv = samplesMv[i] - meanMv;
+    sumSq += acMv * acMv;
+  }
+  float vRmsMv = sqrtf(sumSq / count);
+
+  // Clamp very quiet noise floor to avoid log10(0)
+  if (vRmsMv < AUDIO_NOISE_FLOOR_MV) {
+    return AUDIO_CAL_OFFSET_DB;
+  }
+
+  // Convert RMS voltage to approximate dB SPL
+  float db = AUDIO_CAL_OFFSET_DB + 20.0f * log10f(vRmsMv / AUDIO_VREF_MV);
+
+  // Keep output within a sensible lecture-theatre range
+  if (db < 0.0f) db = 0.0f;
+  if (db > 120.0f) db = 120.0f;
+  return db;
+}
+
+float readVibration(){
+unsigned long startMs = millis();
+  constexpr int MAX_SAMPLES = 256;
+  int count = 0;
+  float sumSq = 0.0f;
+
+  while ((millis() - startMs < VIB_SAMPLE_WINDOW_MS) && (count < MAX_SAMPLES)) {
+    float vMv = (float)analogReadMilliVolts(ADC_VIBRATION);
+    if (vMv > VIB_NOISE_FLOOR_MV) {
+      sumSq += vMv * vMv;
+    }
+    count++;
+  }
+
+  if (count == 0) {
+    return 0.0f;
+  }
+
+  float vRmsMv = sqrtf(sumSq / count);
+  float vibMms = vRmsMv * VIB_MV_TO_MMS;
+  return vibMms;
 }
